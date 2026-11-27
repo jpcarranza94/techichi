@@ -77,7 +77,7 @@ poll_minutes     = 15                             # one claude -p for each poll
 # work_hours     = [0, 24]                        # local hours to poll: start inclusive, end exclusive. The default is shown.
 # work_days      = [1, 2, 3, 4, 5, 6, 7]          # ISO weekdays to poll, Monday = 1. The default is shown.
 hosts            = ["acme.slack.com"]             # permalink hosts that the search returns
-inbox            = false  # rule f: DMs and mentions to the planner
+inbox            = false  # rule f: mentions of the operator to the planner. DMs are never read.
 
 [cleanup]
 # Jira status names, not the category. Some teams put "Ready for Deploy" in the done category.

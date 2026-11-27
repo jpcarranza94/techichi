@@ -317,7 +317,7 @@ The Slack Source is `slack_source.py`. The operator chose it over a Slack app. F
 
 A long-lived relay session did this job before. In one week it failed in four ways: the model decided that the cursor stalled and stopped its searches for a day, a restart dropped `--restricted` and the allow rules, it then ran with full permissions in auto mode, and its context refilled within 3 turns. No Slack Event reached the factory for 5 days. A fresh process for each poll has no context to fill and no session to restart.
 
-Scope, in `[slack]` of `policy.toml`: the channels in `channels`, the operator's DMs and group DMs, and mentions of the operator (`me`) anywhere. `me`, `channels`, and `hosts` are required. `poll_minutes` is the interval, default 15. `work_hours` is the local hours to poll, start inclusive and end exclusive, default `[0, 24]`. `work_days` is the ISO weekdays to poll, Monday = 1, default all seven. `inbox` turns on rule f, default false.
+Scope, in `[slack]` of `policy.toml`: the channels in `channels`, and mentions of the operator (`me`) in any public or private channel. DMs and group DMs are out of scope: they are private and can hold secrets, so the search never asks for them. `me`, `channels`, and `hosts` are required. `poll_minutes` is the interval, default 15. `work_hours` is the local hours to poll, start inclusive and end exclusive, default `[0, 24]`. `work_days` is the ISO weekdays to poll, Monday = 1, default all seven. `inbox` turns on rule f, default false.
 
 ### Facts
 
@@ -328,7 +328,7 @@ These facts decide the design. They were checked on 2026-11-04 with Claude Code 
 3. `--output-format stream-json --verbose` prints every record. The `tool_result` blocks of the search hold the same text as a transcript.
 4. `--no-session-persistence` writes no transcript.
 5. Tool definitions are most of the prompt. All connectors give 88 tools, about 82k tokens. The search tool alone is about 7k tokens. The `init` event lists the tool names.
-6. One search over all channel types, with rule s below, gives exactly the messages of four old searches: one for each channel, one for DMs, and one for mentions.
+6. One search over the public and private channels, with rule s below, gives exactly the messages of the old searches: one for each channel, and one for mentions.
 7. The tool caps `limit` at 20 for each page. Each page is one model turn.
 
 ### The poll
@@ -342,7 +342,7 @@ The daemon runs `slack_source.poll()` for the Source `slack` on each pass. It ne
 
 The first poll of a day covers the night, because the window starts at the `slack` cursor.
 
-`window()` returns one search: `after` is the `slack` cursor minus 10 minutes, `filters` is `after:<day>`, and `channel_types` is `public_channel,private_channel,im,mpim`. It sorts by time, oldest first, with 20 results on each page. If a poll stops early, the cursor moves only to the newest message read, so the next poll reads the rest.
+`window()` returns one search: `after` is the `slack` cursor minus 10 minutes, `filters` is `after:<day>`, and `channel_types` is `public_channel,private_channel`, never `im` or `mpim`. It sorts by time, oldest first, with 20 results on each page. If a poll stops early, the cursor moves only to the newest message read, so the next poll reads the rest.
 
 The daemon starts the process with `subprocess.Popen`. stdin is closed. The cwd is `[factory] relay_cwd`, an empty folder. The environment gets `MCP_CONNECTION_NONBLOCKING=false`. stdout goes to a temp file with mode 0600, outside the repo. Never a pipe: a busy day gives about 1 MB, and a full pipe blocks the child. The file holds Slack text, so the read deletes it.
 
@@ -370,13 +370,13 @@ A message text can hold lines that look like a whole extra search result, with a
 
 `ingest` checks the format of each id, timestamp, and permalink, and skips a bad message with one log line. The permalink host must be in `[slack] hosts`, and the channel and `p<ts>` in the permalink must equal `channel_id` and `ts`. It never echoes the message. It inserts the Events, moves the cursor to the newest `ts`, and prints one summary line. The first rule that matches wins:
 
-- s. The message is out of scope: its channel is not in `channels`, it is not a DM or a group DM, and its text does not mention `me`. Skip. The one search reads every channel, so this rule keeps the scope.
+- s. The message is out of scope: it is a DM or a group DM, or its channel is not in `channels` and its text does not mention `me`. Skip. The one search reads every channel, so this rule keeps the scope.
 - a. A bot message, or a message by the operator: skip.
 - b. A thread reply whose `<channel>:<thread_ts>` has a `slack` Link to a Session that is not `ended`: kind `slack`, that ref.
 - c. The text holds a PR URL of a policy repo: kind `pr`, in the form that `hooks/pr_link.py` stores.
 - d. The text names exactly one ticket key of a policy project: kind `ticket`.
 - e. A thread reply whose root Event `slack:<channel>:<thread_ts>` exists: the kind and ref of that root Event.
-- f. A DM, a group DM, or a mention of the operator: kind `inbox`, ref `operator`, only when `[slack] inbox` is true. It is false: one day gave 36 inbox items, too many for the planner, and the operator has not confirmed the rule. With false, rule f skips.
+- f. A mention of the operator: kind `inbox`, ref `operator`, only when `[slack] inbox` is true. It is false: one day gave 36 inbox items, too many for the planner, and the operator has not confirmed the rule. With false, rule f skips.
 - g. Anything else: skip.
 
 The Event id is `slack:<channel>:<ts>`.

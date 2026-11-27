@@ -37,7 +37,7 @@ s.set_cursor(con, "slack", "1793196000.000000")
 w = s.window(con, pol)
 assert w["due"] and w["after"] == "1793195400"
 q = w["search"]
-assert (q["channel_types"], q["filters"]) == ("public_channel,private_channel,im,mpim", "after:2026-10-27")
+assert (q["channel_types"], q["filters"]) == ("public_channel,private_channel", "after:2026-10-27")  # never im or mpim: DMs are private
 assert q["after"] == "1793195400" and q["sort_dir"] == "asc" and q["include_context"] is False and q["limit"] == 20
 assert "keywords" not in q and s.POLL in s.prompt(q) and json.dumps(q) in s.prompt(q)
 
@@ -52,7 +52,7 @@ lines = [
     msg("1793196005.000001", "APP-1325 is ready, <https://x.atlassian.net/browse/APP-1325|APP-1325>"),  # d
     msg("1793196006.000001", "standup: APP-1, APP-2 and WEB-3"),                                 # g: three keys
     msg("1793196007.000001", "any news?", thread="1793196005.000001"),                           # e: root is d
-    msg("1793196008.000001", "hi operator", ch=DM, typ="im"),                                        # f: DM
+    msg("1793196008.000001", "hi operator", ch=DM, typ="im"),                                        # s: a DM is never used
     msg("1793196009.000001", f"<@{ME}|Op> can you look?"),                                      # f: mention
     msg("1793196010.000001", "lunch?"),                                                          # g
     msg("1793196011.000001", "PR in another repo https://github.com/other/repo/pull/1"),      # g
@@ -72,14 +72,14 @@ bad = [
 err = io.StringIO()
 with contextlib.redirect_stderr(err):
     out = s.ingest(con, pol, lines + bad)
-assert out == "slack ingest: 11 messages, 10 bad lines, rules: a 2, b 1, c 1, d 1, e 1, f 2, g 3, 6 new Events", out
+assert out == "slack ingest: 11 messages, 10 bad lines, rules: a 2, b 1, c 1, d 1, e 1, f 1, g 3, s 1, 5 new Events", out
 assert err.getvalue().count("skipped") == 10 and "host not in" in err.getvalue() and "does not match" in err.getvalue() and "rm -rf" not in err.getvalue()  # bad lines are never echoed
 ev = {r["id"]: (r["kind"], r["ref"], json.loads(r["payload"])) for r in con.execute("SELECT * FROM events")}
 assert ev[f"slack:{CH}:1793196003.000001"][:2] == ("slack", f"{CH}:1793100000.000001")
 assert ev[f"slack:{CH}:1793196004.000001"][:2] == ("pr", "https://github.com/acme/app/pull/573")
 assert ev[f"slack:{CH}:1793196005.000001"][:2] == ("ticket", "APP-1325")
 assert ev[f"slack:{CH}:1793196007.000001"][:2] == ("ticket", "APP-1325")
-assert ev[f"slack:{DM}:1793196008.000001"][:2] == ("inbox", "operator")
+assert f"slack:{DM}:1793196008.000001" not in ev
 assert ev[f"slack:{CH}:1793196009.000001"][:2] == ("inbox", "operator")
 p = ev[f"slack:{CH}:1793196007.000001"][2]
 assert p == {"what": "slack thread reply", "actor": "Alice", "at": "2026-10-28T14:00:07Z",
@@ -105,13 +105,13 @@ with contextlib.redirect_stdout(io.StringIO()) as o:
     out = s.ingest(con, pol, [msg("1793197000.000001", "APP-8 done")], dry_run=True)
 assert out.endswith("dry run, nothing written") and '"rule": "d"' in o.getvalue()
 assert con.execute("SELECT count(*) FROM events").fetchone()[0] == n and s.cursor(con, "slack") == "1793196011.000001"
-# Rule s comes first: the one search reads every channel. A policy channel, a DM, a group DM, or a mention stays.
+# Rule s comes first: the one search reads every channel. A policy channel or a mention stays. A DM or a group DM never does.
 OTHER = "C0OTHERCH9"
 with contextlib.redirect_stdout(io.StringIO()):
     out = s.ingest(con, pol, [msg("1793197100.000001", "APP-9 is done", ch=OTHER),  # s, not d
                               msg("1793197101.000001", f"<@{ME}> APP-9?", ch=OTHER),  # d
-                              msg("1793197102.000001", "hi", ch="D0OTHERDM9", typ="im")], dry_run=True)  # f
-assert out.startswith("slack ingest: 3 messages, 0 bad lines, rules: d 1, f 1, s 1,"), out
+                              msg("1793197102.000001", "hi", ch="D0OTHERDM9", typ="im")], dry_run=True)  # s
+assert out.startswith("slack ingest: 3 messages, 0 bad lines, rules: d 1, s 2,"), out
 
 # The poll output: the stream of claude -p. Python reads the search results. The model copies no text.
 RESULTS = """# Search Results for: \n\n## Messages (3 results)
@@ -176,7 +176,7 @@ assert (m[1]["channel_type"], m[1]["bot"], m[1]["text"]) == ("im", True, "")
 assert (m[2]["channel_type"], m[2]["user_id"]) == ("mpim", "U0BOB00001")
 with contextlib.redirect_stdout(io.StringIO()):
     out = s.ingest(con, pol, lines, dry_run=True)
-assert out.startswith("slack ingest: 3 messages, 0 bad lines, rules: a 1, b 1, f 1")  # overlap counted once
+assert out.startswith("slack ingest: 3 messages, 0 bad lines, rules: b 1, s 2")  # overlap counted once. The DM and the group DM are skipped
 
 # read(): init with Slack connected, one search with two results, a result record. Two messages, and the file
 # with the Slack text is gone. The hide list is the init tools minus the search tool.
@@ -197,8 +197,8 @@ n = con.execute("SELECT count(*) FROM events").fetchone()[0]
 f = stream(INIT, *search(5, TWO), RESULT)
 line = s.read(con, pol, f)
 assert line == "slack poll: Slack connected, 1 searches, 3 turns, 0.02 USD. slack ingest: 2 messages, 0 bad lines, " \
-               "rules: b 1, f 1, 2 new Events", line
-assert not f.exists() and con.execute("SELECT count(*) FROM events").fetchone()[0] == n + 2
+               "rules: b 1, s 1, 1 new Events", line  # the DM in the results makes no Event
+assert not f.exists() and con.execute("SELECT count(*) FROM events").fetchone()[0] == n + 1
 assert s.cursor(con, "slack:last") == line and s.cursor(con, "slack") == "1793198002.000001"
 assert json.loads(s.cursor(con, "slack:hide")) == ["mcp__x__a", "mcp__x__b"]
 # A run that hid the tools lists only the search tool. The hide list stays.
@@ -209,7 +209,7 @@ for recs, want in (([{**INIT, "mcp_servers": []}, *search(6, RESULTS), RESULT], 
                    ([INIT, RESULT], "no search ran")):
     f = stream(*recs)
     assert s.read(con, pol, f) == f"slack poll: {want}, nothing ingested" and not f.exists()
-assert con.execute("SELECT count(*) FROM events").fetchone()[0] == n + 2 and s.cursor(con, "slack:last") == line
+assert con.execute("SELECT count(*) FROM events").fetchone()[0] == n + 1 and s.cursor(con, "slack:last") == line
 with contextlib.redirect_stdout(io.StringIO()):
     assert s.read(con, pol, stream(INIT, *search(7, RESULTS), RESULT), dry_run=True).endswith("dry run, nothing written")
 assert s.cursor(con, "slack:last") == line
@@ -232,6 +232,6 @@ with contextlib.redirect_stderr(io.StringIO()):
 off = {**pol, "slack": {**pol["slack"], "inbox": False}}
 n = con.execute("SELECT count(*) FROM events").fetchone()[0]
 out = s.ingest(con, off, [msg("1793199000.000001", "ping", ch=DM, typ="im"), msg("1793199001.000001", f"<@{ME}> look")])
-assert out.endswith("rules: f 2, 0 new Events") and con.execute("SELECT count(*) FROM events").fetchone()[0] == n
+assert out.endswith("rules: f 1, s 1, 0 new Events") and con.execute("SELECT count(*) FROM events").fetchone()[0] == n
 
 print("ok")

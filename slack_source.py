@@ -50,7 +50,7 @@ def window(con, pol):
     return {"due": True, "after": str(after), "search": {
         "after": str(after), "sort": "timestamp", "sort_dir": "asc", "response_format": "detailed",
         "include_context": False, "limit": 20, "natural_language_query": "",
-        "channel_types": "public_channel,private_channel,im,mpim", "filters": f"after:{day}"}}
+        "channel_types": "public_channel,private_channel", "filters": f"after:{day}"}}
 
 
 def prompt(search):
@@ -133,7 +133,9 @@ def check(line, hosts):
 def classify(con, pol, m, batch):
     """Rule s, then rules a to g. Return (rule, kind, ref) or (rule, None, None) for a skip."""
     me, projects = pol["slack"]["me"], pol["projects"]
-    direct = m["channel_type"] in ("im", "mpim") or f"<@{me}" in m["text"]  # a DM, a group DM, or a mention
+    if m["channel_type"] in ("im", "mpim"):
+        return "s", None, None  # DMs and group DMs are private: the search does not ask for them, and none is ever used
+    direct = f"<@{me}" in m["text"]  # a mention
     if not direct and m["channel_id"] not in pol["slack"]["channels"]:
         return "s", None, None  # out of scope: the one search reads every channel
     if m["bot"] or m["user_id"] == me:
