@@ -5,6 +5,8 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent / "hooks"
@@ -15,8 +17,10 @@ DB = str(testenv.HOME / "registry.db")
 def fire(script, data, session="default", pane="wX:p1"):
     env = dict(os.environ, HERDR_SESSION=session, HERDR_PANE_ID=pane)
     stdin = data if isinstance(data, str) else json.dumps(data)
+    start = time.monotonic()
     r = subprocess.run(["python3", HOOKS / script], input=stdin, env=env, capture_output=True, text=True, timeout=5)
     assert r.returncode == 0, r
+    return time.monotonic() - start
 
 
 def q(sql, *a):
@@ -94,6 +98,31 @@ assert q("SELECT * FROM needs") == [] and calls() == [clear], calls()
 need("s3")
 fire("attention.py", {"session_id": "s4", "hook_event_name": "UserPromptSubmit", "prompt": "go on"})
 assert q("SELECT * FROM needs") == [] and calls() == [clear, clear], calls()
+
+# A prompt that Claude Code sent keeps the flag: a task notification, or a timer prompt that the transcript shows.
+def transcript(*records, ago=0):
+    at = (datetime.now(timezone.utc) - timedelta(seconds=ago)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    path = Path(tempfile.mkstemp(suffix=".jsonl", dir=d)[1])
+    path.write_text("not json\n" + "".join(json.dumps({**r, "timestamp": at}) + "\n" for r in records))
+    return str(path)
+
+
+def ask(prompt, path):
+    return fire("attention.py", {"session_id": "s3", "hook_event_name": "UserPromptSubmit", "prompt": prompt,
+                                 "transcript_path": path})
+
+
+timer = {"type": "user", "isMeta": True, "promptSource": "system", "message": {"role": "user", "content": "Check APP-1"}}
+need("s3")
+ask("<task-notification>\n<task-id>t1</task-id>", None)
+ask("Check APP-1", transcript({"type": "system", "subtype": "scheduled_task_fire", "prompt": "Check APP-1"}))
+ask("Check APP-1", transcript(timer))
+assert q("SELECT text FROM needs") == [("approve the plan",)] and calls() == [clear, clear], calls()
+# The operator's record clears at once. A record older than a minute is no evidence: after 1 s the flag clears.
+assert ask("Check APP-1", transcript(timer, ago=120)) >= 1 and calls() == [clear] * 3, calls()
+need("s3")
+typed = {"type": "user", "promptSource": "typed", "message": {"role": "user", "content": "approved, Alice"}}
+assert ask("approved, Alice", transcript(typed)) < 1 and q("SELECT * FROM needs") == [] and calls() == [clear] * 4
 
 # Bad input never fails the hook.
 fire("pr_link.py", "not json")

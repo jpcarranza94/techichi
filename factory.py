@@ -98,7 +98,9 @@ def needs(con, pol, text, target=None, clear=False):
         con.execute("DELETE FROM needs WHERE session_id = ?", (sid,))
         herdr.report_attention(a["pane_id"], None)
         return f"Cleared the flag of {who}"
-    con.execute(f"INSERT OR REPLACE INTO needs (session_id, text, at) VALUES (?, ?, {NOW})", (sid, text))
+    # The same text again keeps the old time: a Session repeats its need after a timer prompt.
+    con.execute(f"INSERT INTO needs (session_id, text, at) VALUES (?, ?, {NOW}) ON CONFLICT (session_id) DO UPDATE "
+                "SET at = CASE WHEN text = excluded.text THEN at ELSE excluded.at END, text = excluded.text", (sid, text))
     herdr.report_attention(a["pane_id"], text)
     return f"Flagged {who} for the operator: {text}"
 

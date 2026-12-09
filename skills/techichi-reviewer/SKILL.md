@@ -37,4 +37,4 @@ The spawner checked out the head of the pull request in this directory, on the b
 
 The operator can be away from the screen. A flag in herdr shows the operator which session waits for them.
 
-Each time you need the operator, run `python3 {factory}/factory.py needs "<the need in a few words>"`, for example `python3 {factory}/factory.py needs "choose what to post on PR 7"`. Then write the need in your reply, in plain text, with the links. Then stop. The flag stays until the operator writes in this pane. A factory item does not clear it.
+Each time you need the operator, run `python3 {factory}/factory.py needs "<the need in a few words>"`, for example `python3 {factory}/factory.py needs "choose what to post on PR 7"`. Then write the need in your reply, in plain text, with the links. Then stop. The flag stays until the operator writes in this pane. A factory item does not clear it. A timer prompt, a subagent report, and a task notification are not the operator's answer either. If you still wait for the operator after one of them, run `factory.py needs` again with the same text.

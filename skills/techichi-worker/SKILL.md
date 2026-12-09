@@ -86,6 +86,7 @@ Each time you need the operator, run `python3 {factory}/factory.py needs "<the n
 
 - This applies to every kind of need: approve a plan or a draft, make a decision, give information, or do an action that only the operator can do, such as a login, a merge, or a deploy.
 - The flag stays until the operator writes in this pane. A factory item does not clear it. If a factory item comes while you wait, handle it.
+- A timer prompt, a subagent report, and a task notification are not the operator's answer either. If you still wait for the operator after one of them, run `factory.py needs` again with the same text.
 - If the need goes away before the operator answers, run `python3 {factory}/factory.py needs --clear`.
 - Do not use a question tool to wait for the operator.
 

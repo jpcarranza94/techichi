@@ -11,7 +11,7 @@ Each module owns one concept. Put new code in the module that owns its concept.
 | `config.py` | Paths (`TECHICHI_HOME`), the binary lookup, and `policy()`: every default, and the required keys checked at load |
 | `registry.py` | The SQLite registry: `connect()`, Sessions, Links, the Ref snapshots (`set_ref`), `slots_used()`, the cursors and the clock (`due`, `wait`), and the Recorder runner `hook()` |
 | `herdr.py` | Every call to herdr: the socket (`call`) and the CLI (`run`) behind verbs such as `prompt`, `snapshot`, `agents`, `start_agent`, `worktree_create` |
-| `harness.py` | The harness adapters (`HARNESSES`): the herdr kind, start args, session flag and mapping, skills mode, hooks, scratch folder |
+| `harness.py` | The harness adapters (`HARNESSES`): the herdr kind, start args, session flag and mapping, skills mode, hooks, scratch folder, and the prompts that the harness sends itself (`typed`) |
 | `command_source.py` | The command Source: runs a program that prints Events and checks each line |
 | `router.py` | The Router: `route()`, `admit()`, and the Delivery wrapper. Pure: it reads, it never writes |
 | `status.py` | The board rules: `classify()` gives each Session one status, `board()` the whole board as a dict. Pure, no AI |

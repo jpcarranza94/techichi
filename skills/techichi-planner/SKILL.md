@@ -7,7 +7,7 @@ description: Decide which admitted tickets the factory starts, and in which orde
 
 BLUF: Draft the start order for the sprint tickets. Show the draft to the operator. Write it with `plan.py` only after the operator approves.
 
-Each time you wait for the operator, run `python3 {factory}/factory.py needs "<the need in a few words>"`, for example `python3 {factory}/factory.py needs "approve the start order"`. Then write the need in plain text and stop. The flag on the pane in herdr stays until the operator writes in this pane.
+Each time you wait for the operator, run `python3 {factory}/factory.py needs "<the need in a few words>"`, for example `python3 {factory}/factory.py needs "approve the start order"`. Then write the need in plain text and stop. The flag on the pane in herdr stays until the operator writes in this pane. A timer prompt, a subagent report, and a task notification are not the operator's answer. If you still wait for the operator after one of them, run `factory.py needs` again with the same text.
 
 The factory starts one worker session for each admitted ticket. Usually it needs no plan. The factory opens the planner only in these cases:
 

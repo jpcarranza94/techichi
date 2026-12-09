@@ -89,6 +89,13 @@ needs = lambda: [tuple(r) for r in con.execute("SELECT session_id, text FROM nee
 assert f.needs(con, pol, " approve the plan ", "web-690-hand") == "Flagged web-690-hand for the operator: approve the plan"
 f.needs(con, pol, "choose a branch", "w4:p5")
 assert needs() == [(SID, "choose a branch")] and flags == [("w4:p5", "approve the plan"), ("w4:p5", "choose a branch")]
+# The same text again keeps the old time and flags again. A new text gets a new time.
+con.execute("UPDATE needs SET at = '2026-11-01T10:00:00Z'")
+f.needs(con, pol, "choose a branch", "w4:p5")
+assert con.execute("SELECT at FROM needs").fetchone()[0] == "2026-11-01T10:00:00Z" and len(flags) == 3
+f.needs(con, pol, "approve the plan", "w4:p5")
+assert con.execute("SELECT at FROM needs").fetchone()[0] != "2026-11-01T10:00:00Z" and len(flags) == 4
+del flags[2:]
 f.needs(con, pol, "", "w4:p5", clear=True)
 assert needs() == [] and flags[-1] == ("w4:p5", None)
 try:

@@ -48,6 +48,9 @@ assert harness.start_args("pi", "S", {**pol, "harness": {"pi": {"args": ["--mode
 # The scratch folder is under the real /tmp: /private/tmp on macOS, /tmp on Linux.
 assert harness.scratch_dir("claude", "/w", "S") == os.path.join(os.path.realpath("/tmp"), f"claude-{os.getuid()}/-w/S/")
 assert harness.scratch_dir("pi", "/w", "S") is None
+# A harness with no prompt facts takes every prompt as typed by the operator. Claude Code marks its own prompts.
+assert harness.typed("pi", None, "<task-notification>") and not harness.typed("claude", None, " <agent-message from=x>")
+assert harness.typed("claude", "/no/such/file", "approved", tries=0)
 
 # --- Selection: the default, a project override, and the herdr kinds that sync matches ---
 two = {**pol, "projects": {**pol["projects"], "WEB": {**pol["projects"]["WEB"], "harness": "pi"}}}

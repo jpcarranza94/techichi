@@ -3,8 +3,11 @@
 One dict entry per harness. The policy picks one by name: [factory] harness, or [projects.X] harness.
 Every entry must pass test_harness.py, the conformance test.
 """
+import json
 import os
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")  # the Claude Code home
@@ -24,6 +27,10 @@ HARNESSES = {
         "recorder": True,                # install.py hooks adds the Claude Code hooks
         "scratch": "claude-{uid}/{slug}/{sid}/",  # under the real /tmp: where the agent makes its own worktrees
         "transcript": str(CLAUDE / "projects/{slug}/{sid}.jsonl"),  # the JSONL conversation of a session
+        # Prompts that Claude Code sends itself: a task notification, a subagent report, another session's message.
+        # Checked on 2026-12-09 with Claude Code 2.1.340. See typed() for the timer prompts.
+        "not_typed": ("<task-notification", "<agent-message", "Another Claude session sent a message",
+                      "<cross-session-message"),
     },
     "pi": {
         "kind": "pi",
@@ -107,3 +114,52 @@ def transcript(name, cwd, sid):
     """The conversation file of a Session, or None when the harness has no known transcript."""
     pattern = HARNESSES[name].get("transcript")
     return Path(pattern.format(slug=slug(cwd), sid=sid)) if pattern and cwd else None
+
+
+TAIL = 64 * 1024  # typed() reads only this much from the end of the transcript
+
+
+def typed(name, path, prompt, tries=10):
+    """False when the harness, not the operator, sent this prompt. A harness with no "not_typed" facts gives True.
+    A timer prompt carries no marker, so look for its record in the transcript at path. The file can lag the hook:
+    read it again every 100 ms, up to tries times. With no evidence, give True."""
+    prefixes = HARNESSES[name].get("not_typed")
+    if not prefixes:
+        return True
+    if prompt.lstrip().startswith(prefixes):
+        return False
+    for i in range(tries + 1):
+        seen = _origin(path, prompt.strip())
+        if seen is not None or not path:
+            return seen is not False
+        if i < tries:
+            time.sleep(0.1)
+    return True
+
+
+def _origin(path, prompt):
+    """From the newest record of the last minute about this prompt: True for the operator, False for the harness,
+    None when there is no such record. A timer fire writes a scheduled_task_fire record and an isMeta user record.
+    The operator's prompt is a user record with no isMeta."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - TAIL))
+            lines = f.read().split(b"\n")
+    except (OSError, TypeError):
+        return None
+    since = datetime.now(timezone.utc) - timedelta(seconds=60)
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+            if datetime.fromisoformat(d["timestamp"]) < since:
+                continue
+            if d["type"] == "system" and d.get("subtype") == "scheduled_task_fire" and d["prompt"].strip() == prompt:
+                return False
+            content = d["message"]["content"] if d["type"] == "user" else None
+            if isinstance(content, list):
+                content = "\n".join(b.get("text") or "" for b in content if b.get("type") == "text")
+            if isinstance(content, str) and content.strip() == prompt:
+                return not d.get("isMeta")
+        except Exception:
+            continue  # a cut line, a half-written line, or another record shape: no evidence
+    return None
