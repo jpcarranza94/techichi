@@ -219,7 +219,9 @@ def fake_git(*args, cwd=None):
 
 f.git = fake_git
 herdr.run = lambda *a: (steps.append(("herdr",) + a), fake_herdr(*a))[1]
+registry.set_cursor(con, "ticket_tab:wR", "tab1")
 assert f.cleanup_action(con, pol, s())
+assert registry.cursor(con, "ticket_tab:wR") is None  # the workspace is closed: its ticket tab cursor goes
 assert [x[:3] for x in steps if x[1:3] != ("agent", "list")] == [("git", "worktree", "remove"), ("herdr", "workspace", "list"),
                                   ("herdr", "worktree", "remove"), ("herdr", "workspace", "list"), ("herdr", "workspace", "close"),
                                   ("git", "branch", "-d")]

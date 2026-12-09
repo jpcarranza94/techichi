@@ -221,6 +221,18 @@ def helper_tab(role, cwd):
     return p["pane_id"], p["workspace_id"], p["tab_id"]
 
 
+def tab_create(workspace, cwd, label, env):
+    """A new tab with no focus in a workspace. env: {name: value} for its shell. Returns (pane, tab)."""
+    p = run("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", label,
+            *[x for k, v in env.items() for x in ("--env", f"{k}={v}")], "--no-focus")["root_pane"]
+    return p["pane_id"], p["tab_id"]
+
+
+def pane_run(pane, command):
+    """Type a command line into the shell of a pane and run it."""
+    run("pane", "run", pane, command)
+
+
 def tab_close(tab):
     run("tab", "close", tab)
 

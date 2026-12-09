@@ -408,6 +408,7 @@ The poll reads text from anyone, external Slack Connect users included. So it ru
 - `factory.py needs TEXT [--session PANE|NAME|UUID]` and `factory.py needs --clear [--session ...]`: a Session runs it when it waits for the operator. It finds the Session as `claim` does. It writes the `needs` row with TEXT and the time, and replaces an older row. If the older row has the same TEXT, it keeps the older time, so a repeated need does not reset the wait. It reports pane metadata with the source `<[factory] metadata_source>.attention`: the display name `⚑ <agent name>` (else `⚑ <ticket token>`), and the `idle` and `done` labels `needs you: TEXT`. herdr clients show the display name. The workspace list of Ovis shows only workspace labels, so the daemon also flags the ticket workspace, see "Workspace list". Waits, notifications, and the herdr status do not change. `--clear` deletes the row and clears the metadata. An empty TEXT is an error.
 - `factory.py status`: read only. The Sessions that are not `ended`, with role, agent name or pane, state, agent status, ticket, PRs (a reviewer shows its review PR), and held count. The Sessions of that list that wait for the operator, oldest first, with the need and its time. The slots in use against `max_active`. The waiting admitted tickets with their reasons. The unrouted Events by kind. The last write of each Source cursor, and the summary line of the last Slack poll (`slack:last`) with its time. The planner.
 - `factory.py board [--json] [--chain]`: read only. One status for each Session, in groups, from the rules in "Board". It shows the slots, the age of each Source, the waiting tickets, the Sessions outside the factory, and the unrouted Events. Color only on a terminal. `--json` prints the dict of `status.board`. `--chain` prints the tree of blockers.
+- `factory.py ticket KEY`: read only. The Jira ticket as text: the key, type, priority, status, and update time, the summary, and the browse URL from `[jira] site`. Then the assignee, the reporter, and the parent. Then the board status of the Session with the ticket, red and bold when it is `needs you`, and its other Links. No Session: no board lines. Then the description, the linked tickets, the 3 newest comments, and the read time. The description and the comments are rendered from ADF: each heading is a rule line, the lists have a hanging indent, a table row joins its cells with ` │ `, and an image is one dim line. A link becomes a footnote number, and the addresses show at the end of each section. The width is the terminal width, at most 100 columns. The board row comes from `status.board` in the same process. On a pipe it prints the text once with no color and exits. On a terminal it shows the text in `less -R --mouse --wheel-lines=3`, and every 120 seconds it reads the ticket and the board again. A different text restarts `less`, and the read time alone does not count. The same text changes nothing, so the scroll position stays. A new terminal width renders the text again and restarts `less`. `q` starts `less` again, so the tab always shows the ticket. Ctrl-C ends the viewer. If `less` is missing, fails, or ends in less than 1 second, the viewer prints the text once and ends, so it never loops. A failed read keeps the last good text. A failed first read shows one line with the key and the error, and the next read comes at the next interval. `ticket_view.py` holds the render and the loop.
 - `factory.py cleanup KEY`: run the cleanup Action for each worker Session on that ticket, a hand-started one too. It skips the ticket, PR, and idle checks, and it keeps the clean-worktree check. There is no `--force`. It also works for a `gone` or `ended` Session whose workspace is closed and whose checkout is left. It does not end a reviewer: close the reviewer's workspace, or wait for the daemon.
 
 ## Board
@@ -454,7 +455,7 @@ The groups show in this order: `YOU`, `AGENT`, `WAITS FOR OTHERS`, `BLOCKED`, `M
 
 The operator reads the factory on a phone in Ovis, a herdr web client. The Ovis workspace list shows only the label of each workspace and its herdr status dot. Ovis hangs each linked git worktree under a workspace on the main checkout of its repository. With more than one such workspace, a worktree hangs under the nearest one before it in the herdr order, else under the first one.
 
-After the status log, each pass arranges the list in `daemon.layout`. It uses the snapshot and the board statuses of the pass. It reads nothing else from herdr.
+After the status log, each pass arranges the list in `daemon.layout`. It uses the snapshot and the board statuses of the pass. It reads nothing else from herdr, except the shell wait of a new ticket tab.
 
 The flag. It is always on. A workspace that is a linked worktree gets the label `⚑ <name>` when one of its `live` Sessions on the board is in group `YOU`. Else it gets `<name>`, so an old flag goes when the Session leaves the board. `<name>` is the current label without a leading `⚑ `. No other workspace changes.
 
@@ -470,6 +471,14 @@ The daemon touches a repo only when the snapshot holds its main checkout: a work
 - A repo out of order gets one `workspace.move_block`. A column whose count changed gets one rename. A quiet pass makes no herdr call.
 
 A herdr error writes one log line. It never stops the pass or the other repos. The helper workspace is not a linked worktree and is on no project repo, so it never changes.
+
+The ticket tab. `[board] ticket_tab` turns it on. The default is `false`, and then the daemon writes no cursor. A workspace that is a linked worktree and holds a `live` Session on the board with a ticket gets one tab with the label `ticket`. The first such Session of the workspace decides, as for the columns. The tab runs `factory.py ticket <KEY>`, see "Commands".
+
+- Each workspace gets at most one try, ever. The cursor `ticket_tab:<workspace id>` decides, never the snapshot. A check on the snapshot of an earlier version did not match what herdr returns, and it made 24 workspaces in three passes.
+- With the cursor, the daemon does nothing for that workspace. Without it, the daemon first writes the cursor with a placeholder. Then it runs `herdr tab create --workspace <id> --cwd <cwd> --label ticket --env TECHICHI_HOME=<config> --no-focus`, stores the tab id in the cursor, waits at most 5 seconds for the shell, and runs `herdr pane run <pane> '<python> <core>/factory.py ticket <KEY>'`. The python is the one of the daemon. The cwd is the cwd of the Session, else the checkout of the workspace. A failure after the first write writes one log line, and the daemon never tries again.
+- At most 2 new tabs in one pass, so the first pass after a deploy does not hold the daemon. The rest come in the next passes.
+- A tab that the operator closes stays closed. To see the ticket again, run `factory.py ticket <KEY>` in any tab.
+- The tab runs a plain program, so herdr shows no agent in it. The cleanup Action counts only agents in a workspace, and `herdr worktree remove` closes the tab with the workspace. The Action then deletes the cursor, in case herdr gives the id to a new workspace.
 
 ### Web board
 
@@ -565,7 +574,7 @@ Each `[projects.<KEY>]` table can list `setup` and `teardown` shell commands. Bo
 
 `[skills]` holds the skill names for `worker`, `planner`, and `reviewer`, and an optional `extra` folder. `install.py skills` renders each core template in `skills/` into `<config>/skills/<name>/SKILL.md`. It fills in `{factory}` (the core path) and `{home}` (the config path), sets the name, and appends `<extra>/<role>.md`. For a harness with `skills = link` (Claude Code), it links every skill into `~/.claude/skills`. Pi gets the folder with `--skill`.
 
-`[board]` holds `bots`, the review logins that the board does not name as reviewers, and `trunks`, the base branches that are not a stack. It also holds `host` and `port` of the web board, default `127.0.0.1` and `8377`, and `hosts`, the `Host` headers that it accepts, default `127.0.0.1:<port>` and `localhost:<port>`. `columns` lists the ticket statuses that get a column in the herdr workspace list, default `[]`. See "Board", "Workspace list", and "Web board".
+`[board]` holds `bots`, the review logins that the board does not name as reviewers, and `trunks`, the base branches that are not a stack. It also holds `host` and `port` of the web board, default `127.0.0.1` and `8377`, and `hosts`, the `Host` headers that it accepts, default `127.0.0.1:<port>` and `localhost:<port>`. `columns` lists the ticket statuses that get a column in the herdr workspace list, default `[]`. `ticket_tab` turns on the ticket tab of each ticket workspace, default `false`. See "Board", "Workspace list", and "Web board".
 
 ## Layout
 
@@ -590,7 +599,8 @@ Each `[projects.<KEY>]` table can list `setup` and `teardown` shell commands. Bo
   jira_source.py   the Jira Source
   slack_source.py  the Slack Source and its poll: one claude -p for each poll
   plan.py          the planner tool, the only writer of the plan table
-  factory.py       claim, needs, status, board, cleanup
+  factory.py       claim, needs, status, board, cleanup, ticket
+  ticket_view.py   the ticket tab: one Jira ticket as text, kept current in less
   status.py        the board rules: one status for each Session. Pure.
   board.py         the web board: the HTTP server and its guards
   board.html       the web board page, with inline CSS and JS

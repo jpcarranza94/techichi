@@ -2,6 +2,8 @@
 import testenv  # noqa: F401  (first: a temp config folder)
 import config  # noqa: E402
 import json
+import shlex
+import sys
 import tempfile
 from pathlib import Path
 
@@ -586,5 +588,70 @@ DOC = os.path.join(root, "doc")
 wss.append({"workspace_id": "t9", "label": "doc-fix", "worktree": wt(DOC, True)})
 P3 = {**P2, "projects": {"DOC": {**pol["projects"]["APP"], "repo": DOC}}}
 assert lay(P3) == [] and registry.cursor(lc, "column:DOC:In Progress") is None
+
+# The ticket tab: one try for each ticket workspace, ever. The cursor decides, never the snapshot.
+runs, tab_fails = [], []
+
+
+def fake_run_tabs(*args):
+    if args[:2] == ("worktree", "open"):
+        return fake_run(*args)
+    runs.append(args)
+    if args[:2] == ("tab", "create"):
+        if tab_fails:
+            raise herdr.HerdrError("bad", "tab create")
+        n = next(serial)
+        return {"root_pane": {"pane_id": f"pt{n}", "tab_id": f"tab{n}", "workspace_id": args[3]}}
+    if args[:2] == ("pane", "process-info"):
+        return {"process_info": {"shell_pid": 1}}
+    assert args[:2] == ("pane", "run"), args
+    return {}
+
+
+herdr.run = fake_run_tabs
+tab_runs = lambda: [a for a in runs if a[:2] in (("tab", "create"), ("pane", "run"))]
+ON = {**P1, "board": {**P1["board"], "ticket_tab": True}}
+lines.clear()
+lay(P1)
+assert tab_runs() == [] and not lc.execute("SELECT 1 FROM cursors WHERE source LIKE 'ticket_tab:%'").fetchone()
+# Three ticket workspaces: t1 (APP-1), t2 (APP-2), and t4 (APP-4). t3 has no Session, main is the main checkout,
+# and the columns are no linked worktrees: they get nothing.
+wss.append({"workspace_id": "t4", "label": "fix-logout", "worktree": wt(APP, True)})
+lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspace_id, cwd) "
+           "VALUES ('s4', 'worker', 'live', 'idle', 't4', ?)", (os.path.join(root, "wt4"),))
+registry.link(lc, "ticket", "APP-4", "s4", "spawner")
+registry.set_ref(lc, "ticket", "APP-4", {"summary": "x", "status": "To Do", "statusCategory": "new", "blockers": []})
+lay(ON)
+viewer = lambda key: shlex.join([sys.executable, str(config.HERE / "factory.py"), "ticket", key])
+made = tab_runs()
+assert [a[:2] for a in made] == [("tab", "create"), ("pane", "run")] * 2, made  # at most 2 in one pass
+pairs = {made[i][3]: (made[i], made[i + 1]) for i in (0, 2)}  # in the herdr order: t2 is before t1 here
+assert pairs["t1"][0] == ("tab", "create", "--workspace", "t1", "--cwd", APP, "--label", "ticket",
+                          "--env", f"TECHICHI_HOME={config.HOME}", "--no-focus"), pairs["t1"]
+assert pairs["t1"][1] == ("pane", "run", "pt" + registry.cursor(lc, "ticket_tab:t1")[3:], viewer("APP-1")), pairs["t1"]
+assert pairs["t2"][1][3] == viewer("APP-2") and "t4" not in pairs
+assert registry.cursor(lc, "ticket_tab:t1").startswith("tab") and registry.cursor(lc, "ticket_tab:t2").startswith("tab")
+runs.clear()
+lay(ON)
+assert [a[:4] for a in tab_runs()] == [("tab", "create", "--workspace", "t4"), ("pane", "run", tab_runs()[1][2], viewer("APP-4"))]
+assert tab_runs()[0][5] == os.path.join(root, "wt4")  # the cwd of the Session first
+for _ in range(2):  # the snapshot never shows the new tabs, and still no second try
+    runs.clear()
+    lay(ON)
+    assert tab_runs() == [], runs
+assert not any(registry.cursor(lc, f"ticket_tab:{w}") for w in ("t3", "main", "helper", ip, ir))
+# A failed tab create: the cursor stays, one log line, and no try in a later pass.
+wss.append({"workspace_id": "t5", "label": "spike-2", "worktree": wt(APP, True)})
+lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspace_id) VALUES ('s5', 'worker', 'live', 'idle', 't5')")
+registry.link(lc, "ticket", "APP-5", "s5", "spawner")
+tab_fails.append(1)
+runs.clear()
+lay(ON)
+assert [a[:2] for a in tab_runs()] == [("tab", "create")] and registry.cursor(lc, "ticket_tab:t5") == "creating"
+assert any(x.startswith("ticket tab failed APP-5 t5") for x in lines), lines
+tab_fails.clear()
+runs.clear()
+lay(ON)
+assert tab_runs() == []
 daemon.log, herdr.call, herdr.run = real_log, real_call, real_run
 print("ok")

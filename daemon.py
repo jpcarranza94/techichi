@@ -3,6 +3,7 @@
 See DESIGN.md sections "Daemon", "Router" and "Delivery". The Router itself is router.py."""
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -281,6 +282,7 @@ def layout(con, pol, snap, d, st):
                     herdr.workspace_rename(w["workspace_id"], want)
                 except Exception as e:
                     log("rename failed", w["workspace_id"], e)
+    ticket_tabs(con, pol, wss, live, d)
     if not pol["board"]["columns"]:
         return
     order = [w["workspace_id"] for w in wss]
@@ -292,6 +294,40 @@ def layout(con, pol, snap, d, st):
             columns(con, pol, key, repo, wss, order, live, d)
         except Exception as e:
             log("columns failed", key, e)
+
+
+TABS_PER_PASS = 2  # the first pass after a deploy must not hold the daemon
+
+
+def ticket_tabs(con, pol, wss, live, d):
+    """[board] ticket_tab: one tab `ticket` that runs factory.py ticket KEY in each ticket workspace, at most one try
+    for each workspace ever. The cursor ticket_tab:<workspace> decides, never the snapshot: a check on the snapshot
+    once made 24 workspaces in three passes. So the cursor is written first, and a failure is never tried again."""
+    if not pol["board"]["ticket_tab"]:
+        return
+    made = 0
+    for w in wss:
+        wid = w["workspace_id"]
+        if made == TABS_PER_PASS:
+            return
+        if not linked(w) or registry.cursor(con, f"ticket_tab:{wid}"):
+            continue
+        # The first live board Session with a ticket, the same choice as column_of in columns().
+        s, key = next(((s, k) for s in live.get(wid, [])
+                       if (k := status.ticket_of(d["links"].get(s["session_id"], []), pol))), (None, None))
+        if not key:
+            continue
+        registry.set_cursor(con, f"ticket_tab:{wid}", "creating")
+        made += 1
+        try:
+            pane, tab = herdr.tab_create(wid, s["cwd"] or w["worktree"]["checkout_path"], "ticket",
+                                         {"TECHICHI_HOME": str(config.HOME)})
+            registry.set_cursor(con, f"ticket_tab:{wid}", tab)
+            herdr.wait_shell(pane, 5)
+            herdr.pane_run(pane, shlex.join([sys.executable, str(config.HERE / "factory.py"), "ticket", key]))
+            log("ticket tab", key, wid, tab)
+        except Exception as e:
+            log("ticket tab failed", key, wid, str(e)[:300])
 
 
 def columns(con, pol, key, repo, wss, order, live, d):

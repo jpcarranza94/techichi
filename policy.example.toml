@@ -98,3 +98,6 @@ done_statuses = ["Done", "Won't Do"]
 # each project repo, for example "app · In Progress (3)". It moves each ticket workspace under the column of its
 # ticket status, so Ovis shows a kanban in its workspace list. The default [] turns it off.
 # columns = ["To Do", "In Progress", "In Review"]
+# true: the daemon opens one tab `ticket` in each ticket workspace. It runs `factory.py ticket KEY`, the Jira ticket as
+# text that stays current. Each workspace gets one try, ever: a tab that you close stays closed. The default is false.
+# ticket_tab = false

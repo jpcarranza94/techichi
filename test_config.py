@@ -25,6 +25,7 @@ pol = config.complete(MIN)
 f = pol["factory"]
 assert (f["herdr_session"], f["metadata_source"], f["inbox_ref"]) == ("default", "techichi", "operator")
 assert (f["worktrees"], f["helper_cwd"], f["relay_cwd"]) == (H / "worktrees", H, H / "relay")
+assert pol["board"]["columns"] == [] and pol["board"]["ticket_tab"] is False  # no column, no ticket tab
 assert pol["skills"] == {"worker": "techichi-worker", "planner": "techichi-planner", "reviewer": "techichi-reviewer"}
 assert (pol["spawn"], pol["hold"], pol["route"]["inbox"]) == ({"max_active": 0, "gap_seconds": 30}, {"notify_after_minutes": 60}, ["planner"])
 assert pol["route"]["review"] == ["reviewer"]

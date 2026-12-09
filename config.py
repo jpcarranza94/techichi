@@ -39,7 +39,8 @@ def _defaults():
         # host and port: where board.py listens. hosts: the Host headers it accepts, default loopback on that port.
         "board": {"bots": ["coderabbitai", "github-actions", "copilot-pull-request-reviewer"],
                   "trunks": ["main", "master", "dev", "develop"], "host": "127.0.0.1", "port": 8377,
-                  "columns": []},  # ticket statuses that get a column workspace in the herdr list. [] turns it off.
+                  "columns": [],  # ticket statuses that get a column workspace in the herdr list. [] turns it off.
+                  "ticket_tab": False},  # a tab `ticket` with the Jira ticket in each ticket workspace
     }
 
 
