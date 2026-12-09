@@ -493,8 +493,10 @@ def fake_call(method, params=None):
     elif method == "workspace.create":
         assert params["focus"] is False
         wid = f"new{next(serial)}"
-        wss.append({"workspace_id": wid, "label": params["label"], "worktree": wt(params["cwd"])})
+        wss.append({"workspace_id": wid, "label": params["label"], "worktree": None})  # herdr gives it no worktree
         return {"type": "workspace_created", "workspace": {"workspace_id": wid}}
+    elif method == "worktree.open":
+        pass
     elif method == "workspace.move_block":
         ids, before = params["workspace_ids"], params["before_workspace_id"]
         others = [w for w in wss if w["workspace_id"] not in ids]
@@ -505,7 +507,14 @@ def fake_call(method, params=None):
     return {"type": "ok"}
 
 
-real_call, herdr.call = herdr.call, fake_call
+def fake_run(*args):  # only worktree open: it gives the source workspace the facts of the open main checkout
+    assert args[:2] == ("worktree", "open") and args[6] == "--no-focus", args
+    ws, path = args[3], args[5]
+    fake_call("worktree.open", {"workspace_id": ws, "path": path})
+    next(w for w in wss if w["workspace_id"] == ws)["worktree"] = wt(path)
+
+
+real_call, real_run, herdr.call, herdr.run = herdr.call, herdr.run, fake_call, fake_run
 lc = registry.connect(Path(tempfile.mkdtemp(), "l.db"))
 for sid, ws in (("s1", "t1"), ("s2", "t2"), ("s-main", "main"), ("s-helper", "helper")):
     lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspace_id) "
@@ -537,19 +546,24 @@ assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "add-exp
 assert labels()["main"] == "app" and labels()["helper"] == herdr.HELPERS
 wss[5]["label"] = "⚑ spike"  # t3 has no Session: its old flag goes
 assert lay(P1) == [("workspace.rename", {"workspace_id": "t3", "label": "spike"})], calls
-# The columns: two created for each repo, one move_block for the one repo out of order. t2 (To Do) goes before them.
+# The columns: two created for each repo, each marked with worktree open, one move_block for the one repo out of order.
+# t2 (To Do) goes before them.
 lay(P2)
-assert [m for m, _ in calls].count("workspace.create") == 4 and [m for m, _ in calls].count("workspace.move_block") == 1, calls
+assert [m for m, _ in calls].count("workspace.create") == 4 and [m for m, _ in calls].count("worktree.open") == 4 and [m for m, _ in calls].count("workspace.move_block") == 1, calls
 ip, ir = registry.cursor(lc, "column:APP:In Progress"), registry.cursor(lc, "column:APP:In Review")
 assert labels()[ip] == "app · In Progress (1)" and labels()[ir] == "app · In Review (0)"
-assert calls[2] == ("workspace.move_block", {"workspace_ids": ["main", "t2", "t3", ip, "t1", ir],
+assert calls[1] == ("worktree.open", {"workspace_id": ip, "path": APP}), calls
+assert calls[4] == ("workspace.move_block", {"workspace_ids": ["main", "t2", "t3", ip, "t1", ir],
                                              "before_workspace_id": "other"}), calls
 order = [w["workspace_id"] for w in wss]
 assert order[:8] == ["helper", "main", "t2", "t3", ip, "t1", ir, "other"], order
 assert labels()[order[8]] == "web · In Progress (0)"
-assert lay(P2) == []  # a quiet pass: no create, no rename, no move
+for _ in range(3):
+    assert lay(P2) == []  # quiet passes: no create, no mark, no rename, no move
 lc.execute("DELETE FROM cursors WHERE source LIKE 'column:%'")
 assert lay(P2) == [] and registry.cursor(lc, "column:APP:In Review") == ir  # adopted by its label
+next(w for w in wss if w["workspace_id"] == ir)["worktree"] = None  # a column with no worktree facts is marked again
+assert lay(P2) == [("worktree.open", {"workspace_id": ir, "path": APP})] and lay(P2) == []
 # A count changes: one rename and one move.
 registry.set_ref(lc, "ticket", "APP-2", {"summary": "x", "status": "In Review", "statusCategory": "new", "blockers": []})
 assert [m for m, _ in lay(P2)] == ["workspace.rename", "workspace.move_block"] and labels()[ir] == "app · In Review (1)"
@@ -565,5 +579,12 @@ real_log, daemon.log = daemon.log, lambda *a: lines.append(" ".join(map(str, a))
 lay(P2)
 assert any(x.startswith("rename failed t1") for x in lines) and any(x.startswith("columns failed APP") for x in lines)
 assert labels()[registry.cursor(lc, "column:WEB:In Review")] == "web · In Review (0)"  # made again
-daemon.log, herdr.call = real_log, real_call
+# Guard: a repo with no open main checkout gets nothing, not even for its linked worktrees.
+fail.clear()
+lay(P2)
+DOC = os.path.join(root, "doc")
+wss.append({"workspace_id": "t9", "label": "doc-fix", "worktree": wt(DOC, True)})
+P3 = {**P2, "projects": {"DOC": {**pol["projects"]["APP"], "repo": DOC}}}
+assert lay(P3) == [] and registry.cursor(lc, "column:DOC:In Progress") is None
+daemon.log, herdr.call, herdr.run = real_log, real_call, real_run
 print("ok")

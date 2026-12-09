@@ -299,8 +299,11 @@ def columns(con, pol, key, repo, wss, order, live, d):
     the main checkout, the ticket workspaces with no column, then each column with its tickets. order: the herdr order,
     updated in place after a move."""
     cols, name = pol["board"]["columns"], os.path.basename(repo)
-    mine = {w["workspace_id"]: w for w in wss
+    every = {w["workspace_id"]: w for w in wss}
+    mine = {i: w for i, w in every.items()
             if (w.get("worktree") or {}).get("repo_root") and os.path.realpath(w["worktree"]["repo_root"]) == repo}
+    if all(linked(w) for w in mine.values()):
+        return  # no main checkout open: worktree open would open one, so leave the repo alone
 
     def column_of(wid):  # the first live board Session whose ticket status is a column
         for s in live.get(wid, []):
@@ -317,16 +320,20 @@ def columns(con, pol, key, repo, wss, order, live, d):
     for c in cols:
         label = f"{name}{SEP}{c} ({len(kids[c])})"
         wid = registry.cursor(con, f"column:{key}:{c}")
-        if wid not in mine or linked(mine[wid]):  # the stored one is closed: adopt one by its label, else make one
-            wid = next((i for i, w in mine.items() if not linked(w) and i not in col.values()
+        # herdr gives a created workspace no worktree facts, so a column is found by id or label, never by repo.
+        if wid not in every or linked(every[wid]):  # the stored one is closed: adopt one by its label, else make one
+            wid = next((i for i, w in every.items() if not linked(w) and i not in col.values()
                         and w["label"].rsplit(" (", 1)[0] == f"{name}{SEP}{c}"), None)
             if not wid:
                 wid = herdr.workspace_create(repo, label)
-                mine[wid] = {"workspace_id": wid, "label": label}
+                every[wid] = {"workspace_id": wid, "label": label, "worktree": None}
                 order.append(wid)
             registry.set_cursor(con, f"column:{key}:{c}", wid)
-        if mine[wid]["label"] != label:
+        if not every[wid].get("worktree"):
+            herdr.worktree_open(wid, repo)  # Ovis hangs tickets only under a workspace with worktree facts
+        if every[wid]["label"] != label:
             herdr.workspace_rename(wid, label)
+        mine[wid] = every[wid]
         col[c] = wid
     cur = [i for i in order if i in mine]
     want = [i for i in cur if i not in col.values() and not linked(mine[i])] + loose

@@ -172,6 +172,12 @@ def worktree_create(repo, branch, base, path, label):
     return wt["root_pane"]["pane_id"], wt["workspace"]["workspace_id"], wt["worktree"]["path"]
 
 
+def worktree_open(workspace, path):
+    """Give a workspace the worktree facts of the checkout at path. herdr finds the workspace that already has that
+    checkout open and creates nothing. A workspace made by workspace create has no worktree facts until this runs."""
+    run("worktree", "open", "--workspace", workspace, "--path", path, "--no-focus")
+
+
 def worktree_remove(workspace):
     """Remove the worktree of a workspace. Never with --force. herdr closes the workspace too."""
     run("worktree", "remove", "--workspace", workspace)
