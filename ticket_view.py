@@ -256,7 +256,8 @@ def view(con, pol, key):
                 with open(path, "w") as out:
                     out.write(t + "\n")
                 try:
-                    proc = subprocess.Popen(LESS + [path])
+                    with open(path) as f:  # on stdin: with a file name, less shows the temp path in its last line
+                        proc = subprocess.Popen(LESS, stdin=f)
                 except OSError:  # no less
                     print(ANSI.sub("", t))
                     return 0
