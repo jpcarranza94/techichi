@@ -273,9 +273,9 @@ def layout(con, pol, snap, d, st):
         if s["state"] == "live" and s["session_id"] in st and s["workspace_id"]:
             live.setdefault(s["workspace_id"], []).append(s)
     for w in wss:
-        if linked(w) and w["workspace_id"] in live:
+        if linked(w):  # with no live Session on the board, an old flag goes too
             name = w["label"].removeprefix(FLAG)
-            want = FLAG + name if any(st[s["session_id"]][0] == "YOU" for s in live[w["workspace_id"]]) else name
+            want = FLAG + name if any(st[s["session_id"]][0] == "YOU" for s in live.get(w["workspace_id"], [])) else name
             if want != w["label"]:
                 try:
                     herdr.workspace_rename(w["workspace_id"], want)

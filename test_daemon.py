@@ -535,6 +535,8 @@ assert lay(P1) == []  # the label is right: no call
 lc.execute("DELETE FROM needs WHERE session_id = 's1'")
 assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "add-export"})], calls
 assert labels()["main"] == "app" and labels()["helper"] == herdr.HELPERS
+wss[5]["label"] = "⚑ spike"  # t3 has no Session: its old flag goes
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t3", "label": "spike"})], calls
 # The columns: two created for each repo, one move_block for the one repo out of order. t2 (To Do) goes before them.
 lay(P2)
 assert [m for m, _ in calls].count("workspace.create") == 4 and [m for m, _ in calls].count("workspace.move_block") == 1, calls

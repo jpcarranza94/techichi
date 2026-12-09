@@ -456,7 +456,7 @@ The operator reads the factory on a phone in Ovis, a herdr web client. The Ovis 
 
 After the status log, each pass arranges the list in `daemon.layout`. It uses the snapshot and the board statuses of the pass. It reads nothing else from herdr.
 
-The flag. It is always on. A workspace that is a linked worktree and holds at least one `live` Session on the board gets the label `⚑ <name>` when one of those Sessions is in group `YOU`. Else it gets `<name>`. `<name>` is the current label without a leading `⚑ `. No other workspace changes.
+The flag. It is always on. A workspace that is a linked worktree gets the label `⚑ <name>` when one of its `live` Sessions on the board is in group `YOU`. Else it gets `<name>`, so an old flag goes when the Session leaves the board. `<name>` is the current label without a leading `⚑ `. No other workspace changes.
 
 The columns. `[board] columns` lists ticket status names in column order. An empty list, the default, turns the columns off. For each project repo and each status, one column workspace exists on the main checkout. Two projects on one repo share the columns. Its label is `<repo folder> · <status> (<n>)`, for example `app · In Progress (3)`. `<n>` counts the ticket workspaces in the column. An empty column stays. The daemon never closes a workspace.
 
