@@ -443,17 +443,18 @@ for sid, role in (("w", "worker"), ("pl", "planner"), ("hand", "worker")):
 registry.link(sl, "ticket", "APP-1", "w", "spawner")
 registry.set_ref(sl, "ticket", "APP-1", {"summary": "Add export", "status": "To Do", "statusCategory": "new", "blockers": []})
 log_rows = lambda: [tuple(r) for r in sl.execute("SELECT session_id, grp, status FROM status_log ORDER BY rowid")]
+log_status = lambda: daemon.log_status(sl, daemon.status.statuses(daemon.status.load(sl), pol))
 sl.execute("UPDATE sessions SET last_seen = '2026-01-01T00:00:00Z' WHERE session_id = 'w'")
-daemon.log_status(sl, pol)
-daemon.log_status(sl, pol)
+log_status()
+log_status()
 assert log_rows() == [("w", "CHECK", "no PR")]  # not the planner, not a Session outside the factory
 # The first row takes the time of the rule: the status is older than the log. A later row takes the time of the pass.
 assert sl.execute("SELECT at FROM status_log").fetchone()[0] == "2026-01-01T00:00:00Z"
 sl.execute("UPDATE sessions SET agent_status = 'working' WHERE session_id = 'w'")
-daemon.log_status(sl, pol)
+log_status()
 sl.execute("UPDATE sessions SET state = 'ended' WHERE session_id IN ('w', 'hand')")
-daemon.log_status(sl, pol)
-daemon.log_status(sl, pol)
+log_status()
+log_status()
 assert log_rows() == [("w", "CHECK", "no PR"), ("w", "AGENT", "working"), ("w", "ENDED", "ended")], log_rows()
 # A failed status log never breaks a pass.
 real = herdr.snapshot, daemon.factory.cleanup_closed, daemon.factory.auto_cleanup, daemon.status.statuses
@@ -466,4 +467,101 @@ daemon.resync(sl, {**pol, "factory": {**pol["factory"], "sources": []}})
 assert any(x.startswith("status log failed") for x in lines), lines
 herdr.snapshot, daemon.factory.cleanup_closed, daemon.factory.auto_cleanup, daemon.status.statuses = real
 daemon.log = real_log
+
+# The workspace list. A fake herdr socket keeps the workspaces in order and applies rename, create, and move_block.
+root = os.path.realpath(tempfile.mkdtemp())
+APP, WEB = os.path.join(root, "app"), os.path.join(root, "web")
+wt = lambda repo, ln=False: {"checkout_path": repo, "is_linked_worktree": ln, "repo_key": repo + "/.git",
+                             "repo_name": os.path.basename(repo), "repo_root": repo}
+wss = [{"workspace_id": "helper", "label": herdr.HELPERS, "worktree": None},
+       {"workspace_id": "t1", "label": "add-export", "worktree": wt(APP, True)},
+       {"workspace_id": "other", "label": "web", "worktree": wt(WEB)},
+       {"workspace_id": "main", "label": "app", "worktree": wt(APP)},
+       {"workspace_id": "t2", "label": "fix-login", "worktree": wt(APP, True)},
+       {"workspace_id": "t3", "label": "spike", "worktree": wt(APP, True)}]
+calls, every, fail, serial = [], [], set(), iter(range(100))
+
+
+def fake_call(method, params=None):
+    calls.append((method, params))
+    every.append(params)
+    if method in fail:
+        raise herdr.HerdrError("bad", method)
+    get = lambda i: next(w for w in wss if w["workspace_id"] == i)
+    if method == "workspace.rename":
+        get(params["workspace_id"])["label"] = params["label"]
+    elif method == "workspace.create":
+        assert params["focus"] is False
+        wid = f"new{next(serial)}"
+        wss.append({"workspace_id": wid, "label": params["label"], "worktree": wt(params["cwd"])})
+        return {"type": "workspace_created", "workspace": {"workspace_id": wid}}
+    elif method == "workspace.move_block":
+        ids, before = params["workspace_ids"], params["before_workspace_id"]
+        others = [w for w in wss if w["workspace_id"] not in ids]
+        at = [w["workspace_id"] for w in others].index(before) if before else len(others)
+        wss[:] = others[:at] + [get(i) for i in ids] + others[at:]
+    else:
+        raise AssertionError(method)
+    return {"type": "ok"}
+
+
+real_call, herdr.call = herdr.call, fake_call
+lc = registry.connect(Path(tempfile.mkdtemp(), "l.db"))
+for sid, ws in (("s1", "t1"), ("s2", "t2"), ("s-main", "main"), ("s-helper", "helper")):
+    lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspace_id) "
+               "VALUES (?, 'worker', 'live', 'idle', ?)", (sid, ws))
+for sid, key, st_ in (("s1", "APP-1", "In Progress"), ("s2", "APP-2", "To Do")):
+    registry.link(lc, "ticket", key, sid, "spawner")
+    registry.set_ref(lc, "ticket", key, {"summary": "x", "status": st_, "statusCategory": "new", "blockers": []})
+need = lambda sid: lc.execute("INSERT INTO needs (session_id, text, at) VALUES (?, 'answer', '2026-11-01T10:00:00Z')", (sid,))
+projects = {"APP": {**pol["projects"]["APP"], "repo": APP}, "WEB": {**pol["projects"]["WEB"], "repo": WEB}}
+P1 = {**pol, "projects": projects}
+P2 = {**P1, "board": {**pol["board"], "columns": ["In Progress", "In Review"]}}
+
+
+def lay(p):
+    calls.clear()
+    d = daemon.status.load(lc)
+    daemon.layout(lc, p, {"workspaces": json.loads(json.dumps(wss))}, d, daemon.status.statuses(d, p))
+    return calls
+
+
+labels = lambda: {w["workspace_id"]: w["label"] for w in wss}
+# The flag: on a linked worktree with a YOU Session only. columns = [] makes no column call.
+for sid in ("s1", "s-main", "s-helper"):
+    need(sid)
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "⚑ add-export"})], calls
+assert lay(P1) == []  # the label is right: no call
+lc.execute("DELETE FROM needs WHERE session_id = 's1'")
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "add-export"})], calls
+assert labels()["main"] == "app" and labels()["helper"] == herdr.HELPERS
+# The columns: two created for each repo, one move_block for the one repo out of order. t2 (To Do) goes before them.
+lay(P2)
+assert [m for m, _ in calls].count("workspace.create") == 4 and [m for m, _ in calls].count("workspace.move_block") == 1, calls
+ip, ir = registry.cursor(lc, "column:APP:In Progress"), registry.cursor(lc, "column:APP:In Review")
+assert labels()[ip] == "app · In Progress (1)" and labels()[ir] == "app · In Review (0)"
+assert calls[2] == ("workspace.move_block", {"workspace_ids": ["main", "t2", "t3", ip, "t1", ir],
+                                             "before_workspace_id": "other"}), calls
+order = [w["workspace_id"] for w in wss]
+assert order[:8] == ["helper", "main", "t2", "t3", ip, "t1", ir, "other"], order
+assert labels()[order[8]] == "web · In Progress (0)"
+assert lay(P2) == []  # a quiet pass: no create, no rename, no move
+lc.execute("DELETE FROM cursors WHERE source LIKE 'column:%'")
+assert lay(P2) == [] and registry.cursor(lc, "column:APP:In Review") == ir  # adopted by its label
+# A count changes: one rename and one move.
+registry.set_ref(lc, "ticket", "APP-2", {"summary": "x", "status": "In Review", "statusCategory": "new", "blockers": []})
+assert [m for m, _ in lay(P2)] == ["workspace.rename", "workspace.move_block"] and labels()[ir] == "app · In Review (1)"
+assert [w["workspace_id"] for w in wss][:7] == ["helper", "main", "t3", ip, "t1", ir, "t2"]
+assert lay(P2) == [] and "helper" not in json.dumps(every)  # the helper workspace never changes
+# A herdr error: one log line, and the other repo still runs.
+need("s1")
+registry.set_ref(lc, "ticket", "APP-2", {"summary": "x", "status": "To Do", "statusCategory": "new", "blockers": []})
+wss[:] = [w for w in wss if w["label"] != "web · In Review (0)"]
+fail.add("workspace.rename")
+lines = []
+real_log, daemon.log = daemon.log, lambda *a: lines.append(" ".join(map(str, a)))
+lay(P2)
+assert any(x.startswith("rename failed t1") for x in lines) and any(x.startswith("columns failed APP") for x in lines)
+assert labels()[registry.cursor(lc, "column:WEB:In Review")] == "web · In Review (0)"  # made again
+daemon.log, herdr.call = real_log, real_call
 print("ok")

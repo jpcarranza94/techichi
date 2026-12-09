@@ -2,6 +2,7 @@
 """The daemon: one pass applies the Router to every pending Event, keeps the planner, and syncs herdr.
 See DESIGN.md sections "Daemon", "Router" and "Delivery". The Router itself is router.py."""
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -256,9 +257,94 @@ def apply_tokens(con):
             log("flag failed", r["pane_id"], e)
 
 
+FLAG, SEP = "⚑ ", " · "
+
+
+def linked(w):
+    return bool((w.get("worktree") or {}).get("is_linked_worktree"))
+
+
+def layout(con, pol, snap, d, st):
+    """The herdr workspace list that Ovis shows: a flag on a ticket workspace whose Session needs the operator, and
+    one column workspace for each status in [board] columns. See DESIGN.md section "Workspace list"."""
+    wss = snap.get("workspaces") or []
+    live = {}  # workspace id: its live Sessions on the board
+    for s in d["sessions"]:
+        if s["state"] == "live" and s["session_id"] in st and s["workspace_id"]:
+            live.setdefault(s["workspace_id"], []).append(s)
+    for w in wss:
+        if linked(w) and w["workspace_id"] in live:
+            name = w["label"].removeprefix(FLAG)
+            want = FLAG + name if any(st[s["session_id"]][0] == "YOU" for s in live[w["workspace_id"]]) else name
+            if want != w["label"]:
+                try:
+                    herdr.workspace_rename(w["workspace_id"], want)
+                except Exception as e:
+                    log("rename failed", w["workspace_id"], e)
+    if not pol["board"]["columns"]:
+        return
+    order = [w["workspace_id"] for w in wss]
+    repos = {}  # two projects can share one repo: one set of columns
+    for key, p in pol["projects"].items():
+        repos.setdefault(os.path.realpath(p["repo"]), key)
+    for repo, key in repos.items():
+        try:
+            columns(con, pol, key, repo, wss, order, live, d)
+        except Exception as e:
+            log("columns failed", key, e)
+
+
+def columns(con, pol, key, repo, wss, order, live, d):
+    """Find or make the column workspaces of one repo, set their counts, and move the repo's workspaces into one block:
+    the main checkout, the ticket workspaces with no column, then each column with its tickets. order: the herdr order,
+    updated in place after a move."""
+    cols, name = pol["board"]["columns"], os.path.basename(repo)
+    mine = {w["workspace_id"]: w for w in wss
+            if (w.get("worktree") or {}).get("repo_root") and os.path.realpath(w["worktree"]["repo_root"]) == repo}
+
+    def column_of(wid):  # the first live board Session whose ticket status is a column
+        for s in live.get(wid, []):
+            t = d["tickets"].get(status.ticket_of(d["links"].get(s["session_id"], []), pol))
+            if t and t["status"] in cols:
+                return t["status"]
+
+    kids, loose = {c: [] for c in cols}, []
+    for i in order:
+        if i in mine and linked(mine[i]):
+            c = column_of(i)
+            (kids[c] if c else loose).append(i)
+    col = {}
+    for c in cols:
+        label = f"{name}{SEP}{c} ({len(kids[c])})"
+        wid = registry.cursor(con, f"column:{key}:{c}")
+        if wid not in mine or linked(mine[wid]):  # the stored one is closed: adopt one by its label, else make one
+            wid = next((i for i, w in mine.items() if not linked(w) and i not in col.values()
+                        and w["label"].rsplit(" (", 1)[0] == f"{name}{SEP}{c}"), None)
+            if not wid:
+                wid = herdr.workspace_create(repo, label)
+                mine[wid] = {"workspace_id": wid, "label": label}
+                order.append(wid)
+            registry.set_cursor(con, f"column:{key}:{c}", wid)
+        if mine[wid]["label"] != label:
+            herdr.workspace_rename(wid, label)
+        col[c] = wid
+    cur = [i for i in order if i in mine]
+    want = [i for i in cur if i not in col.values() and not linked(mine[i])] + loose
+    for c in cols:
+        want += [col[c]] + kids[c]
+    # The block stays where the first workspace of the repo is. The others keep their order around it.
+    rest = [i for i in order if i not in mine]
+    k = sum(1 for i in order[:order.index(cur[0])] if i not in mine)  # the others before the block
+    new = rest[:k] + want + rest[k:]
+    if new != order:
+        herdr.workspace_move_block(want, rest[k] if k < len(rest) else None)
+        order[:] = new
+
+
 def resync(con, pol, tokens=False):
     gone = {r[0] for r in con.execute("SELECT session_id FROM sessions WHERE state IN ('gone','ended')")}
-    sync(con, herdr.snapshot(), pol)
+    snap = herdr.snapshot()
+    sync(con, snap, pol)
     if tokens:
         apply_tokens(con)
     for name in pol["factory"]["sources"]:
@@ -282,12 +368,19 @@ def resync(con, pol, tokens=False):
         log("cleanup failed:", str(e)[:300])
     page_old_holds(con, pol)
     try:
-        log_status(con, pol)
+        d = status.load(con)
+        st = status.statuses(d, pol)
+        log_status(con, st)
     except Exception as e:  # the board log must never break a pass
         log("status log failed:", str(e)[:300])
+        return
+    try:
+        layout(con, pol, snap, d, st)
+    except Exception as e:  # each herdr call has its own guard. This one catches the rest.
+        log("layout failed:", str(e)[:300])
 
 
-def log_status(con, pol):
+def log_status(con, st):
     """Append a status_log row for each Session whose board status changed, and one ENDED row when it ends."""
     now = registry.now()
     last = {r["session_id"]: r for r in con.execute(
@@ -296,9 +389,9 @@ def log_status(con, pol):
         "ORDER BY rowid DESC LIMIT 1) AS status FROM sessions s")}
     # The first row of a Session takes the time that the rule gives, such as the time of the flag: the status is
     # older than the log.
-    rows = [(sid, g, st, since if last[sid]["grp"] is None and since and since < now else now)
-            for sid, (g, st, _, since) in status.statuses(status.load(con), pol).items()
-            if (last[sid]["grp"], last[sid]["status"]) != (g, st)]
+    rows = [(sid, g, s, since if last[sid]["grp"] is None and since and since < now else now)
+            for sid, (g, s, _, since) in st.items()
+            if (last[sid]["grp"], last[sid]["status"]) != (g, s)]
     rows += [(sid, "ENDED", "ended", now) for sid, r in last.items()
              if r["state"] == "ended" and r["grp"] not in (None, "ENDED")]
     con.executemany("INSERT INTO status_log (session_id, grp, status, at) VALUES (?, ?, ?, ?)", rows)

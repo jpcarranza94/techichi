@@ -94,3 +94,7 @@ done_statuses = ["Done", "Won't Do"]
 # The Host headers that board.py accepts. Any other Host gets 403: this stops DNS rebinding. Add the proxy's host name,
 # for example "mybox.tailnet-name.ts.net". The default is loopback on the port.
 # hosts = ["127.0.0.1:8377", "localhost:8377"]
+# Ticket status names, in column order. The daemon keeps one column workspace for each status on the main checkout of
+# each project repo, for example "app · In Progress (3)". It moves each ticket workspace under the column of its
+# ticket status, so Ovis shows a kanban in its workspace list. The default [] turns it off.
+# columns = ["To Do", "In Progress", "In Review"]

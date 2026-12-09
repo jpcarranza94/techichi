@@ -185,6 +185,21 @@ def workspace_close(workspace):
     run("workspace", "close", workspace)
 
 
+# The daemon arranges the workspace list on each pass, so these three use the socket. The CLI has no move.
+def workspace_rename(workspace, label):
+    call("workspace.rename", {"workspace_id": workspace, "label": label})
+
+
+def workspace_create(cwd, label):
+    """A workspace with no focus. Returns its id."""
+    return call("workspace.create", {"cwd": cwd, "label": label, "focus": False})["workspace"]["workspace_id"]
+
+
+def workspace_move_block(workspaces, before):
+    """Move the ordered ids as one block before the workspace `before`, or to the end when it is None."""
+    call("workspace.move_block", {"workspace_ids": workspaces, "before_workspace_id": before})
+
+
 HELPERS = "factory"  # the workspace of the planner tab
 
 

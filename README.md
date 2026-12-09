@@ -15,7 +15,7 @@ The factory is a small Python daemon for macOS and Linux. It uses only the Pytho
 3. The session runs your start skill for the ticket. It stops after the plan, if you ask for a checkpoint.
 4. Comments, reviews, and pushes on the ticket and its pull requests become Events.
 5. The daemon sends each Event to its session as one short prompt with a link. The session reads the item at its link.
-6. When a session needs you, it runs `factory.py needs` and says what it needs in plain text. The command puts a flag on its pane, so a herdr client or a phone client such as Ovis shows which session waits for you, and `factory.py status` lists it. With Claude Code, a hook clears the flag when you write in that pane. Pi has no hooks, so there only `factory.py needs --clear` clears it.
+6. When a session needs you, it runs `factory.py needs` and says what it needs in plain text. The command puts a flag on its pane, so a herdr client shows which session waits for you, and `factory.py status` lists it. The daemon also puts the flag on the name of the ticket workspace, so a phone client such as Ovis shows it in its workspace list. Set `[board] columns` to group the ticket workspaces there by ticket status. With Claude Code, a hook clears the flag when you write in that pane. Pi has no hooks, so there only `factory.py needs --clear` clears it.
 7. When someone asks you to review a pull request in a project repo on GitHub, the spawner starts a reviewer session on the PR head. It writes an overview and a review, and it asks you what to post.
 
 ## Prerequisites
