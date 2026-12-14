@@ -2,7 +2,6 @@
 import testenv  # noqa: F401  (first: a temp config folder)
 import config  # noqa: E402
 import json
-import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -530,10 +529,14 @@ P1 = {**pol, "projects": projects}
 P2 = {**P1, "board": {**pol["board"], "columns": ["In Progress", "In Review"]}}
 
 
+tabs, panes = [], []  # the ticket tabs that the snapshot shows
+
+
 def lay(p):
     calls.clear()
     d = daemon.status.load(lc)
-    daemon.layout(lc, p, {"workspaces": json.loads(json.dumps(wss))}, d, daemon.status.statuses(d, p))
+    snap = {"workspaces": json.loads(json.dumps(wss)), "tabs": list(tabs), "panes": list(panes)}
+    daemon.layout(lc, p, snap, d, daemon.status.statuses(d, p))
     return calls
 
 
@@ -589,31 +592,42 @@ wss.append({"workspace_id": "t9", "label": "doc-fix", "worktree": wt(DOC, True)}
 P3 = {**P2, "projects": {"DOC": {**pol["projects"]["APP"], "repo": DOC}}}
 assert lay(P3) == [] and registry.cursor(lc, "column:DOC:In Progress") is None
 
-# The ticket tab: one try for each ticket workspace, ever. The cursor decides, never the snapshot.
-runs, tab_fails = [], []
+# The ticket tab: one create for each ticket workspace, ever. The cursor decides, not the snapshot alone.
+runs, tab_fails, children = [], [], []
 
 
 def fake_run_tabs(*args):
     if args[:2] == ("worktree", "open"):
         return fake_run(*args)
     runs.append(args)
-    if args[:2] == ("tab", "create"):
-        if tab_fails:
-            raise herdr.HerdrError("bad", "tab create")
-        n = next(serial)
-        return {"root_pane": {"pane_id": f"pt{n}", "tab_id": f"tab{n}", "workspace_id": args[3]}}
-    if args[:2] == ("pane", "process-info"):
-        return {"process_info": {"shell_pid": 1}}
-    assert args[:2] == ("pane", "run"), args
-    return {}
+    assert args[:2] == ("tab", "create"), args  # the daemon types nothing into a pane
+    if tab_fails:
+        raise herdr.HerdrError("bad", "tab create")
+    n = next(serial)
+    return {"root_pane": {"pane_id": f"pt{n}", "tab_id": f"tab{n}", "workspace_id": args[3]}}
 
 
+class Child:  # a fake tickets child: it runs until done is set
+    def __init__(self, args, **kw):
+        assert kw["env"]["TECHICHI_HOME"] == str(config.HOME) and kw["stdin"] == daemon.subprocess.DEVNULL
+        self.args, self.done = args, False
+        children.append(self)
+
+    def poll(self):
+        return 0 if self.done else None
+
+    def kill(self):
+        self.done = True
+
+
+real_popen, daemon.subprocess.Popen = daemon.subprocess.Popen, Child
 herdr.run = fake_run_tabs
-tab_runs = lambda: [a for a in runs if a[:2] in (("tab", "create"), ("pane", "run"))]
+tab_runs = lambda: [a for a in runs if a[:2] == ("tab", "create")]
+child_pairs = lambda: children[-1].args[3:]
 ON = {**P1, "board": {**P1["board"], "ticket_tab": True}}
 lines.clear()
 lay(P1)
-assert tab_runs() == [] and not lc.execute("SELECT 1 FROM cursors WHERE source LIKE 'ticket_tab:%'").fetchone()
+assert tab_runs() == [] and children == [] and not lc.execute("SELECT 1 FROM cursors WHERE source LIKE 'ticket_tab:%'").fetchone()
 # Three ticket workspaces: t1 (APP-1), t2 (APP-2), and t4 (APP-4). t3 has no Session, main is the main checkout,
 # and the columns are no linked worktrees: they get nothing.
 wss.append({"workspace_id": "t4", "label": "fix-logout", "worktree": wt(APP, True)})
@@ -622,24 +636,61 @@ lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspa
 registry.link(lc, "ticket", "APP-4", "s4", "spawner")
 registry.set_ref(lc, "ticket", "APP-4", {"summary": "x", "status": "To Do", "statusCategory": "new", "blockers": []})
 lay(ON)
-viewer = lambda key: shlex.join([sys.executable, str(config.HERE / "factory.py"), "ticket", key])
 made = tab_runs()
-assert [a[:2] for a in made] == [("tab", "create"), ("pane", "run")] * 2, made  # at most 2 in one pass
-pairs = {made[i][3]: (made[i], made[i + 1]) for i in (0, 2)}  # in the herdr order: t2 is before t1 here
-assert pairs["t1"][0] == ("tab", "create", "--workspace", "t1", "--cwd", APP, "--label", "ticket",
-                          "--env", f"TECHICHI_HOME={config.HOME}", "--no-focus"), pairs["t1"]
-assert pairs["t1"][1] == ("pane", "run", "pt" + registry.cursor(lc, "ticket_tab:t1")[3:], viewer("APP-1")), pairs["t1"]
-assert pairs["t2"][1][3] == viewer("APP-2") and "t4" not in pairs
-assert registry.cursor(lc, "ticket_tab:t1").startswith("tab") and registry.cursor(lc, "ticket_tab:t2").startswith("tab")
+assert [a[3] for a in made] == ["t2", "t1"], made  # at most 2 in one pass, in the herdr order
+assert made[1] == ("tab", "create", "--workspace", "t1", "--cwd", APP, "--label", "ticket",
+                   "--env", f"TECHICHI_HOME={config.HOME}", "--no-focus"), made
+p1, p2 = ("pt" + registry.cursor(lc, f"ticket_tab:{w}")[3:] for w in ("t1", "t2"))
+# A tab was made: the child starts at once with the new panes.
+assert len(children) == 1 and children[0].args[:3] == [sys.executable, str(config.HERE / "factory.py"), "tickets"]
+assert child_pairs() == [f"{p2}=APP-2", f"{p1}=APP-1"], child_pairs()
+# The next pass makes t4. The first child still runs: no second child, even with a new tab.
 runs.clear()
 lay(ON)
-assert [a[:4] for a in tab_runs()] == [("tab", "create", "--workspace", "t4"), ("pane", "run", tab_runs()[1][2], viewer("APP-4"))]
+assert [a[:4] for a in tab_runs()] == [("tab", "create", "--workspace", "t4")] and len(children) == 1
 assert tab_runs()[0][5] == os.path.join(root, "wt4")  # the cwd of the Session first
-for _ in range(2):  # the snapshot never shows the new tabs, and still no second try
+# The child ends. The snapshot never shows the new tabs: no second create, and no pair, so no child.
+children[0].done = True
+for _ in range(2):
     runs.clear()
     lay(ON)
-    assert tab_runs() == [], runs
+    assert tab_runs() == [] and len(children) == 1, runs
 assert not any(registry.cursor(lc, f"ticket_tab:{w}") for w in ("t3", "main", "helper", ip, ir))
+# The snapshot shows the tabs. t1 has a tab that a person named ticket by hand: adopted, no create.
+# The 120 second limit: no child before it, one child after it.
+for w, n in (("t1", "x1"), ("t2", "x2"), ("t4", "x4")):
+    tabs += [{"tab_id": f"{w}:t1", "workspace_id": w, "label": "1"}, {"tab_id": f"{w}:t2", "workspace_id": w, "label": "ticket"}]
+    panes += [{"pane_id": f"{w}:p1", "tab_id": f"{w}:t1"}, {"pane_id": n, "tab_id": f"{w}:t2"}]
+lc.execute("DELETE FROM cursors WHERE source = 'ticket_tab:t1'")
+lay(ON)
+assert tab_runs() == [] and len(children) == 1 and registry.cursor(lc, "ticket_tab:t1") is None
+daemon.tickets_at -= daemon.TICKETS_EVERY
+lay(ON)
+assert len(children) == 2 and child_pairs() == ["x2=APP-2", "x1=APP-1", "x4=APP-4"], child_pairs()
+# A daemon start forgets the time: the first pass runs the child at once.
+children[-1].done = True
+daemon.tickets_child = daemon.tickets_at = None
+lay(ON)
+assert len(children) == 3
+children[-1].done = True
+# A tab that the operator closed stays closed: the cursor is there and the snapshot shows no tab.
+tabs[:] = [t for t in tabs if t["workspace_id"] != "t4"]
+daemon.tickets_at = None
+lay(ON)
+assert tab_runs() == [] and "x4=APP-4" not in child_pairs()
+children[-1].done = True
+# A hung child: the daemon stops it after 5 intervals. The next pass starts a new one.
+daemon.tickets_at = None
+lay(ON)
+n = len(children)
+lay(ON)
+assert not children[-1].done and len(children) == n
+daemon.tickets_at -= 5 * daemon.TICKETS_EVERY + 1
+lay(ON)
+assert children[-1].done and len(children) == n
+lay(ON)
+assert len(children) == n + 1
+children[-1].done = True
 # A failed tab create: the cursor stays, one log line, and no try in a later pass.
 wss.append({"workspace_id": "t5", "label": "spike-2", "worktree": wt(APP, True)})
 lc.execute("INSERT INTO sessions (session_id, role, state, agent_status, workspace_id) VALUES ('s5', 'worker', 'live', 'idle', 't5')")
@@ -653,5 +704,6 @@ tab_fails.clear()
 runs.clear()
 lay(ON)
 assert tab_runs() == []
+daemon.subprocess.Popen = real_popen
 daemon.log, herdr.call, herdr.run = real_log, real_call, real_run
 print("ok")

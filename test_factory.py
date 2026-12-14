@@ -147,6 +147,13 @@ with contextlib.redirect_stdout(io.StringIO()) as out:
     f.main(["board", "--json"])
 got = json.loads(out.getvalue())
 assert [g["name"] for g in got["groups"]] == status.GROUPS and {"at", "slots", "chain", "planner"} <= set(got)
+# tickets PANE=KEY...: the daemon tool passes (pane, key) pairs to ticket_view.refresh.
+import ticket_view  # noqa: E402
+got_pairs, real_refresh = [], ticket_view.refresh
+ticket_view.refresh = lambda con, pol, pairs: got_pairs.extend(pairs)
+f.main(["tickets", "w1:p2=APP-1", "w2:p2=WEB-3"])
+assert got_pairs == [("w1:p2", "APP-1"), ("w2:p2", "WEB-3")], got_pairs
+ticket_view.refresh = real_refresh
 
 # --- jira_done: the status name decides, not the category. "Ready for Deploy" is in category done. ---
 import jira_source
@@ -220,8 +227,11 @@ def fake_git(*args, cwd=None):
 f.git = fake_git
 herdr.run = lambda *a: (steps.append(("herdr",) + a), fake_herdr(*a))[1]
 registry.set_cursor(con, "ticket_tab:wR", "tab1")
+ticket_view.path("APP-1325").parent.mkdir(parents=True, exist_ok=True)
+ticket_view.path("APP-1325").write_text("x")
 assert f.cleanup_action(con, pol, s())
 assert registry.cursor(con, "ticket_tab:wR") is None  # the workspace is closed: its ticket tab cursor goes
+assert not ticket_view.path("APP-1325").exists()  # and the ticket file. A missing file is fine: see the next cleanup.
 assert [x[:3] for x in steps if x[1:3] != ("agent", "list")] == [("git", "worktree", "remove"), ("herdr", "workspace", "list"),
                                   ("herdr", "worktree", "remove"), ("herdr", "workspace", "list"), ("herdr", "workspace", "close"),
                                   ("git", "branch", "-d")]

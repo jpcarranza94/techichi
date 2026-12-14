@@ -6,7 +6,8 @@
   factory.py status                                 the whole factory, read only
   factory.py board [--json] [--chain]               one status for each Session, read only. No AI.
   factory.py cleanup KEY                            end the worker Session of a ticket and remove its checkout
-  factory.py ticket KEY                             the Jira ticket as text, kept current in less on a terminal
+  factory.py ticket KEY                             the Jira ticket as text, once
+  factory.py tickets PANE=KEY...                    a daemon tool: write the ticket files and keep less in the ticket tabs
 """
 import argparse
 import json
@@ -22,6 +23,7 @@ import harness
 import herdr
 import registry
 import status as board_status  # status() below is the status command
+import ticket_view
 
 NOW = registry.NOW
 IDLE_FOR = timedelta(minutes=60)
@@ -357,6 +359,8 @@ def cleanup_action(con, pol, s):
     registry.drop_cursor(con, f"closed:{s['session_id']}")
     if s["workspace_id"]:  # the workspace is closed now. If herdr gives its id to a new workspace, that one gets a tab.
         registry.drop_cursor(con, f"ticket_tab:{s['workspace_id']}")
+    if ticket != "-":
+        ticket_view.path(ticket).unlink(missing_ok=True)
     log(f"cleanup of {ticket}: Session {s['session_id'][:8]} ended, checkout, workspace and branch removed")
     return True
 
@@ -462,6 +466,7 @@ def main(argv=None):
     k.add_argument("key")
     t = sub.add_parser("ticket")
     t.add_argument("key")
+    sub.add_parser("tickets").add_argument("pairs", nargs="+", metavar="PANE=KEY")
     a = ap.parse_args(argv)
     con, pol = registry.connect(), config.policy()
     try:
@@ -476,11 +481,12 @@ def main(argv=None):
             b = board_status.board(con, pol, agent_names())
             print(json.dumps(b, indent=1) if a.json else chain_text(b) if a.chain else board_text(b, sys.stdout.isatty()))
         elif a.cmd == "ticket":
-            import ticket_view
             kind, ref = parse_ref(pol, a.key)
             if kind != "ticket" or "jira" not in pol:
                 raise ValueError("KEY must be a ticket key of a policy project, and the policy needs [jira]")
-            sys.exit(ticket_view.view(con, pol, ref))
+            sys.exit(ticket_view.show(con, pol, ref))
+        elif a.cmd == "tickets":
+            ticket_view.refresh(con, pol, [tuple(x.split("=", 1)) for x in a.pairs])
         else:
             sys.exit(0 if cleanup_by_hand(con, pol, a.key) else 1)
     except ValueError as e:

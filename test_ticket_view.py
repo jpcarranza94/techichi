@@ -1,9 +1,10 @@
-"""Check for ticket_view: the render of a neutral ADF ticket, the board line, and the pure parts of the viewer loop.
+"""Check for ticket_view: the render of a neutral ADF ticket, the board line, and refresh of the files and tabs.
 No Jira, no herdr, no less. Run: python3 test_ticket_view.py"""
 import testenv  # noqa: F401  (first: a temp config folder)
 import config  # noqa: E402
 import contextlib
 import io
+import shlex
 import tempfile
 from pathlib import Path
 
@@ -50,39 +51,33 @@ FIELDS = {
 }
 
 plain = lambda s: tv.ANSI.sub("", s)
-wide = plain(tv.render("APP-2", FIELDS, SITE, None, 100))
-lines = wide.split("\n")
-assert lines[0].startswith("APP-2  Story · High · In Progress") and lines[0].rstrip().endswith(
-    tv.when(FIELDS["updated"])) and len(lines[0]) == 100, lines[0]
+text = plain(tv.render("APP-2", FIELDS, SITE, None))
+lines = text.split("\n")
+assert lines[0] == "APP-2  Story · High · In Progress", lines[0]
 assert lines[1] == "Export the orders as CSV" and lines[2] == f"{SITE}/browse/APP-2"
 assert "Assignee  Alice" in lines and "Reporter  Bob" in lines and "Parent    APP-1  Reports" in lines
-assert "Factory" not in wide  # no Session has the ticket: no board lines
-assert "Ask @Bob about the format." in wide  # the mention
-assert any(x.startswith("── Scope ──") for x in lines) and any(x.startswith("── Steps ──") for x in lines)
+assert f"Updated   {tv.when(FIELDS['updated'])}" in lines
+assert "Factory" not in text  # no Session has the ticket: no board lines
+assert "Ask @Bob about the format." in text  # the mention
+assert "── Scope ──" in lines and "── Steps ──" in lines
+assert LONG in lines  # one paragraph is one line: less --wordwrap wraps it
 assert "• Orders" in lines and "  • open ones" in lines and "  • closed ones" in lines  # the nested list
 assert "• Refunds, see the spec[1]" in lines
 assert "[1] https://example.com/spec" in lines  # the address at the end of its section, before the next heading
-assert lines.index("[1] https://example.com/spec") < next(i for i, x in enumerate(lines) if x.startswith("── Steps"))
+assert lines.index("[1] https://example.com/spec") < lines.index("── Steps ──")
 assert "1. Open the page" in lines and "2. Click Export" in lines
 assert "  GET /api/orders/export?format=csv" in lines and "  Accept: text/csv" in lines
 assert "Field │ Type" in lines and "total │ number" in lines
-assert any(x.startswith("── Linked tickets (2) ──") for x in lines)
+assert "── Linked tickets (2) ──" in lines
 assert "• is blocked by APP-3 · Done · Order totals" in lines and "• blocks WEB-4 · To Do · Export button" in lines
-assert any(x.startswith("── Comments (5, newest first, 3 shown) ──") for x in lines)
+assert "── Comments (5, newest first, 3 shown) ──" in lines
 assert [x.strip() for x in lines if x.strip().startswith("Comment number")] == [
     "Comment number 5.", "Comment number 4.", "Comment number 3."]
 assert "  Comment number 5." in lines  # the body is indented
-assert lines[-1].startswith("read from Jira at ")
+assert lines[-1] == "  Comment number 3."  # no read time at the end
 # Marks: strong is bold, code is cyan, a link number is dim.
-ansi = tv.render("APP-2", FIELDS, SITE, None, 100)
+ansi = tv.render("APP-2", FIELDS, SITE, None)
 assert f"{tv.B}Export{tv.R}" in ansi and f"{tv.CODE}GET /api" in ansi and f"{tv.DIM}[1]{tv.R}" in ansi
-
-# A phone of 45 columns: the paragraph wraps, and no line is longer than the width except a URL.
-narrow = plain(tv.render("APP-2", FIELDS, SITE, None, 45)).split("\n")
-assert all(len(x) <= 45 or "https://" in x for x in narrow), [x for x in narrow if len(x) > 45]
-assert narrow[0] == "APP-2  Story · High · In Progress"  # the time goes on its own line
-assert sum(1 for x in narrow if x and x.split()[0] in LONG.split()) >= 3  # the long paragraph takes several lines
-assert any(x.startswith("── Comments (5, newest first, 3 shown) ──") for x in narrow)
 
 # The board line: a Session with the ticket shows its status in red and bold when it needs the operator.
 con = registry.connect(Path(tempfile.mkdtemp(), "r.db"))
@@ -91,33 +86,97 @@ registry.link(con, "ticket", "APP-2", "s1", "spawner")
 registry.link(con, "pr", "https://github.com/acme/app/pull/7", "s1", "hook")
 registry.set_ref(con, "ticket", "APP-2", {"summary": "x", "status": "In Progress", "statusCategory": "indeterminate", "blockers": []})
 con.execute("INSERT INTO needs (session_id, text, at) VALUES ('s1', 'approve the plan', '2026-11-05T10:00:00Z')")
-row = tv.board_row(con, pol, "APP-2")
-assert row and tv.board_row(con, pol, "APP-9") is None
-with_row = tv.render("APP-2", FIELDS, SITE, row, 100)
+rows = tv.board_rows(con, pol)
+assert "APP-2" in rows and "APP-9" not in rows
+with_row = tv.render("APP-2", FIELDS, SITE, rows["APP-2"])
 assert f"Factory   {tv.WARN}needs you: approve the plan{tv.R}" in with_row
 assert "Pr        https://github.com/acme/app/pull/7" in plain(with_row).split("\n")
 
-# The viewer loop: the read time does not count as a change, and less that fails or ends at once is a fallback.
-a = tv.render("APP-2", FIELDS, SITE, None, 80, tv.datetime.datetime(2026, 11, 5, 10, 0))
-b = tv.render("APP-2", FIELDS, SITE, None, 80, tv.datetime.datetime(2026, 11, 5, 10, 2))
-assert a != b and tv.same(a, b) and not tv.same(a, with_row) and not tv.same(a, None)
-assert not tv.fallback(0, 30) and tv.fallback(0, 0.2) and tv.fallback(1, 30) and tv.fallback(-15, 30)
+# The files and the tabs. herdr and Jira are fakes. p1 shows an idle shell, p2 less on the file, p3 another program.
+shell = {"shell_pid": 7, "foreground_process_group_id": 7, "foreground_processes": [{"name": "zsh", "argv": ["-zsh"]}]}
+pager = lambda key: {"shell_pid": 7, "foreground_process_group_id": 9,
+                     "foreground_processes": [{"name": "less", "argv": tv.less_command(key)}]}
+other = {"shell_pid": 7, "foreground_process_group_id": 9, "foreground_processes": [{"name": "vim", "argv": ["vim"]}]}
+infos, calls, fields = {}, [], {"APP-2": FIELDS, "APP-3": FIELDS}
 
-# Not a terminal: the text once, with no ANSI code. A failed read: one line with the key and the error.
-tv.jira_source.get = lambda pol, path, **q: {"fields": FIELDS}
+
+def jira(pol, path, **q):
+    key = path.rsplit("/", 1)[1]
+    if key not in fields:
+        raise RuntimeError(f"jira GET {path}: HTTP 404")
+    return {"fields": fields[key]}
+
+
+def info(pane):
+    if pane not in infos:
+        raise tv.herdr.HerdrError("pane_not_found", pane)
+    return infos[pane]
+
+
+tv.jira_source.get, tv.herdr.pane_process_info = jira, info
+tv.herdr.pane_run = lambda pane, cmd: calls.append(("run", pane, cmd))
+tv.herdr.pane_send_keys = lambda pane, *keys: calls.append(("keys", pane, keys))
+logs = []
+tv.log = lambda *a: logs.append(" ".join(map(str, a)))
+f2 = tv.path("APP-2")
+assert f2 == config.HOME / "tickets" / "APP-2.txt" and not f2.parent.exists()
+assert tv.less_command("APP-2") == ["less", "-R", "--mouse", "--wheel-lines=3", "--wordwrap", "-PsAPP-2 %pb\\%$", str(f2)]
+# An idle shell: the file is written, and the shell gets less on it.
+infos["p1"] = shell
+tv.refresh(con, pol, [("p1", "APP-2")])
+assert f2.read_text() == with_row + "\n"  # the folder is made, and the board row is in
+assert calls == [("run", "p1", shlex.join(tv.less_command("APP-2")))], calls
+# less in front and no change: no write, no call.
+infos["p1"] = pager("APP-2")
+mtime = f2.stat().st_mtime_ns
+calls.clear()
+tv.refresh(con, pol, [("p1", "APP-2")])
+assert calls == [] and f2.stat().st_mtime_ns == mtime
+# less in front and a change: R, in place (the same inode: R in less reads the old inode).
+ino = f2.stat().st_ino
+fields["APP-2"] = {**FIELDS, "summary": "Export the orders as CSV and JSON"}
+tv.refresh(con, pol, [("p1", "APP-2")])
+assert calls == [("keys", "p1", ("R",))] and "CSV and JSON" in f2.read_text() and f2.stat().st_ino == ino
+# A change, but less on another file, another program in front, or a gone pane: no call. Each pair has its own guard.
+fields["APP-2"] = FIELDS
+infos.update(p2=other, p3=pager("APP-3"))
+calls.clear()
+tv.refresh(con, pol, [("p3", "APP-2"), ("gone", "APP-2"), ("p2", "APP-3"), ("p1", "APP-3")])
+assert calls == [] and any("gone" in x and "tab failed" in x for x in logs), (calls, logs)
+assert f2.read_text() == with_row + "\n" and tv.path("APP-3").exists()  # the files are written still
+# A failed Jira read: the old file stays, one log line with the safe error, and the idle shell is still repaired.
+del fields["APP-2"]
+infos["p1"] = shell
+logs.clear()
+before = f2.read_text()
+tv.refresh(con, pol, [("p1", "APP-2")])
+assert f2.read_text() == before and calls == [("run", "p1", shlex.join(tv.less_command("APP-2")))]
+assert logs == ["ticket APP-2 read failed: jira GET /issue/APP-2: HTTP 404"], logs
+# An idle shell with no file yet: nothing to show.
+calls.clear()
+tv.refresh(con, pol, [("p1", "APP-9")])
+assert calls == [] and not tv.path("APP-9").exists()
+
+
+# Any error other than a RuntimeError shows its type only: it can hold a secret.
+def leak(pol, path, **q):
+    raise ValueError("token=secret")
+
+
+tv.jira_source.get = leak
+logs.clear()
+tv.refresh(con, pol, [("p2", "APP-2")])
+assert logs == ["ticket APP-2 read failed: ValueError"], logs
+
+# factory.py ticket KEY: the text once, with no ANSI code when not on a terminal. A failed read: one line.
+tv.jira_source.get = jira
+fields["APP-2"] = FIELDS
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
-    assert tv.view(con, pol, "APP-2") == 0
+    assert tv.show(con, pol, "APP-2") == 0
 assert "\x1b" not in out.getvalue() and "Factory   needs you: approve the plan" in out.getvalue()
-
-
-def fail(pol, path, **q):
-    raise RuntimeError(f"jira GET {path}: HTTP 404")
-
-
-tv.jira_source.get = fail
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
-    assert tv.view(con, pol, "APP-2") == 1
-assert out.getvalue() == "APP-2: jira GET /issue/APP-2: HTTP 404\n"
+    assert tv.show(con, pol, "APP-9") == 1
+assert out.getvalue() == "APP-9: jira GET /issue/APP-9: HTTP 404\n"
 print("ok")

@@ -233,6 +233,15 @@ def pane_run(pane, command):
     run("pane", "run", pane, command)
 
 
+def pane_process_info(pane):
+    """shell_pid, foreground_process_group_id, and foreground_processes (name, argv) of a pane."""
+    return run("pane", "process-info", "--pane", pane)["process_info"]
+
+
+def pane_send_keys(pane, *keys):
+    run("pane", "send-keys", pane, *keys)
+
+
 def tab_close(tab):
     run("tab", "close", tab)
 

@@ -1,44 +1,23 @@
-"""The ticket tab: one Jira ticket as text, kept current in the pager less. See DESIGN.md "Workspace list".
+"""The ticket tab: one Jira ticket as a text file, shown in the pager less. See DESIGN.md "Workspace list".
 
-render() is pure: Jira fields and a board row in, text with ANSI codes out. view() runs `factory.py ticket KEY`.
+render() is pure: Jira fields and a board row in, text with ANSI codes out. Each paragraph is one line: less --wordwrap
+wraps it. refresh() runs as `factory.py tickets`, a short child of the daemon: it writes the files and keeps less in
+each ticket tab.
 """
 import datetime
-import os
 import re
-import shutil
-import signal
-import subprocess
+import shlex
 import sys
-import tempfile
 import time
 
+import config
+import herdr
 import jira_source
 import status
 
 FIELDS = "summary,status,assignee,reporter,priority,issuetype,description,comment,parent,issuelinks,updated"
-EVERY = 120  # seconds between two reads of Jira and the board
-LESS = ["less", "-R", "--mouse", "--wheel-lines=3"]
 B, DIM, IT, CODE, HEAD, WARN, R = "\x1b[1m", "\x1b[2m", "\x1b[3m", "\x1b[36m", "\x1b[1;33m", "\x1b[1;31m", "\x1b[0m"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def vis(s):
-    return len(ANSI.sub("", s))
-
-
-def wrap(text, width, first="", rest=None):
-    """Wrap on spaces with a hanging indent. ANSI codes do not count. A word longer than the line stays whole."""
-    rest, lines = first if rest is None else rest, []
-    for para in text.split("\n"):
-        pre, cur = (first if not lines else rest), ""
-        for word in para.split(" "):
-            if cur and vis(pre + cur + " " + word) > width:
-                lines.append(pre + cur)
-                pre, cur = rest, word
-            else:
-                cur = word if not cur else cur + " " + word
-        lines.append(pre + cur)
-    return lines
 
 
 def note(notes, url):
@@ -54,8 +33,8 @@ def flush(notes):
     return ([""] + out) if out else []
 
 
-def rule(title, width):
-    return ["", f"{HEAD}── {title} {'─' * max(2, width - vis(title) - 4)}{R}"]
+def rule(title):
+    return ["", f"{HEAD}── {title} ──{R}"]
 
 
 def inline(nodes, notes):
@@ -90,13 +69,17 @@ def inline(nodes, notes):
     return out
 
 
-def block(n, width, notes, ind=""):
+def lines(text, ind):
+    return [ind + x for x in text.split("\n")]  # a hard break starts a new line
+
+
+def block(n, notes, ind=""):
     """The lines of one ADF block node."""
     t, kids = n.get("type"), n.get("content") or []
     if t == "paragraph":
-        return wrap(inline(kids, notes), width, ind)
+        return lines(inline(kids, notes), ind)
     if t == "heading":
-        return flush(notes) + rule(inline(kids, notes), width)
+        return flush(notes) + rule(inline(kids, notes))
     if t in ("bulletList", "orderedList", "taskList"):
         out = []
         for i, li in enumerate(kids):
@@ -104,36 +87,33 @@ def block(n, width, notes, ind=""):
                     else "[x] " if (li.get("attrs") or {}).get("state") == "DONE" else "[ ] ")
             pad = ind + " " * len(mark)
             if t == "taskList":
-                sub = wrap(inline(li.get("content"), notes), width, pad)
+                sub = lines(inline(li.get("content"), notes), pad)
             else:
                 sub = [ln for k in (li.get("content") or []) if k.get("type") != "text"
-                       for ln in block(k, width, notes, pad)]
+                       for ln in block(k, notes, pad)]
             if sub:
                 sub[0] = ind + mark + sub[0][len(pad):]
             out += sub
         return out
-    if t == "codeBlock":  # a code line longer than the width is cut into pieces, never wrapped on spaces
-        cut = max(10, width - len(ind) - 2)
-        return [ind + "  " + CODE + ln[i:i + cut] + R for ln in "".join(k.get("text", "") for k in kids).split("\n")
-                for i in range(0, max(len(ln), 1), cut)]
+    if t == "codeBlock":
+        return [ind + "  " + CODE + ln + R for ln in "".join(k.get("text", "") for k in kids).split("\n")]
     if t in ("blockquote", "panel", "expand"):
-        return [ln for k in kids for ln in block(k, width, notes, ind + "│ ")]
+        return [ln for k in kids for ln in block(k, notes, ind + "│ ")]
     if t == "table":
-        return [ln for r in kids for ln in wrap(" │ ".join(
-            " ".join(ANSI.sub("", ln).strip() for k in (c.get("content") or []) for ln in block(k, width, notes))
-            for c in (r.get("content") or [])), width, ind, ind + "  ")]
+        return [ind + " │ ".join(" ".join(ANSI.sub("", ln).strip() for k in (c.get("content") or [])
+                                          for ln in block(k, notes)) for c in (r.get("content") or [])) for r in kids]
     if t == "rule":
         return [ind + "─" * 20]
     if t in ("mediaSingle", "mediaGroup"):
         return [ind + DIM + "[image: open the ticket in Jira]" + R]
-    return [ln for k in kids for ln in block(k, width, notes, ind)]
+    return [ln for k in kids for ln in block(k, notes, ind)]
 
 
-def doc(d, width, ind=""):
+def doc(d, ind=""):
     """The lines of an ADF document. A blank line goes between paragraphs and lists, and the link addresses last."""
     out, notes = [], []
     for n in (d or {}).get("content") or []:
-        lines = block(n, width, notes, ind)
+        lines = block(n, notes, ind)
         if (out and out[-1] and lines and lines[0] and n.get("type") in ("paragraph", "bulletList", "orderedList")
                 and not out[-1].startswith(HEAD + "──")):
             out.append("")
@@ -152,135 +132,108 @@ def name(p):
     return (p or {}).get("displayName", "nobody")
 
 
-def render(key, f, site, row, width, now=None):
+def render(key, f, site, row):
     """The ticket as text with ANSI codes. f: the Jira fields. row: the board row of the Session with the ticket,
-    or None. The last line is the read time: same() ignores it."""
+    or None."""
     url = f"{site.rstrip('/')}/browse/{key}"
     if not url.startswith("http"):
         url = "https://" + url
-    left = (f"{B}{key}{R}  {f['issuetype']['name']} · {(f.get('priority') or {}).get('name', '-')} · "
-            f"{B}{f['status']['name']}{R}")
-    right = f"{DIM}updated {when(f['updated'])}{R}"
-    gap = width - vis(left) - vis(right)
-    out = [left + " " * gap + right] if gap >= 2 else [left, right]  # a narrow pane: the time on its own line
-    out += wrap(B + f["summary"] + R, width)
-    out += [url, ""]
-    out += wrap(f"Assignee  {name(f.get('assignee'))}", width)
-    out += wrap(f"Reporter  {name(f.get('reporter'))}", width)
+    out = [f"{B}{key}{R}  {f['issuetype']['name']} · {(f.get('priority') or {}).get('name', '-')} · "
+           f"{B}{f['status']['name']}{R}", B + f["summary"] + R, url, "",
+           f"Assignee  {name(f.get('assignee'))}", f"Reporter  {name(f.get('reporter'))}",
+           f"Updated   {when(f['updated'])}"]
     if f.get("parent"):
-        out += wrap(f"Parent    {f['parent']['key']}  {f['parent']['fields']['summary']}", width, "", " " * 10)
+        out.append(f"Parent    {f['parent']['key']}  {f['parent']['fields']['summary']}")
     if row:
         st = f"{row['status']}: {row['detail']}" if row.get("detail") else row["status"]
         since = f" {DIM}since {when(row['since'], '%m-%d %H:%M')}{R}" if row.get("since") else ""
-        out += wrap(f"Factory   {WARN if row['status'] == 'needs you' else ''}{st}{R}{since}", width, "", " " * 10)
-        for ln in row.get("links") or []:
-            if ln["kind"] != "ticket":
-                out += wrap(f"{ln['kind'].capitalize():<10}{ln.get('url') or ln['ref']}", width, "", " " * 10)
-    out += doc(f.get("description"), width)
+        out.append(f"Factory   {WARN if row['status'] == 'needs you' else ''}{st}{R}{since}")
+        out += [f"{ln['kind'].capitalize():<10}{ln.get('url') or ln['ref']}" for ln in row.get("links") or []
+                if ln["kind"] != "ticket"]
+    out += doc(f.get("description"))
     links = f.get("issuelinks") or []
     if links:
-        out += rule(f"Linked tickets ({len(links)})", width)
+        out += rule(f"Linked tickets ({len(links)})")
         for ln in links:
             other, word = ((ln["outwardIssue"], ln["type"]["outward"]) if "outwardIssue" in ln
                            else (ln["inwardIssue"], ln["type"]["inward"]))
-            out += wrap(f"{word} {B}{other['key']}{R} · {other['fields']['status']['name']} · "
-                        f"{other['fields']['summary']}", width, "• ", "  ")
+            out.append(f"• {word} {B}{other['key']}{R} · {other['fields']['status']['name']} · {other['fields']['summary']}")
     cs = f["comment"]["comments"]
     if cs:
         shown, total = cs[-3:][::-1], f["comment"]["total"]
-        out += rule(f"Comments ({total}, newest first" + (f", {len(shown)} shown)" if len(shown) < total else ")"), width)
+        out += rule(f"Comments ({total}, newest first" + (f", {len(shown)} shown)" if len(shown) < total else ")"))
         for c in shown:
-            out += ["", f"{B}{name(c.get('author'))}{R} {DIM}{when(c['created'])}{R}"] + doc(c["body"], width, "  ")
-    out += ["", f"{DIM}read from Jira at {(now or datetime.datetime.now()).strftime('%H:%M')}{R}"]
+            out += ["", f"{B}{name(c.get('author'))}{R} {DIM}{when(c['created'])}{R}"] + doc(c["body"], "  ")
     return "\n".join(out)
 
 
-# --- The viewer ----------------------------------------------------------------------------------------------
+# --- The files and the tabs ----------------------------------------------------------------------------------
 
-def same(a, b):
-    """True when two texts differ at most in their last line, the read time."""
-    return a is not None and b is not None and a.rsplit("\n", 1)[0] == b.rsplit("\n", 1)[0]
-
-
-def fallback(code, seconds):
-    """True when less failed: an error exit, or an end in less than 1 second. Then the viewer prints the text once and
-    ends, so it never loops hot. q gives exit 0 after a while: the viewer starts less again."""
-    return code != 0 or seconds < 1
+def path(key):
+    return config.HOME / "tickets" / f"{key}.txt"
 
 
-def board_row(con, pol, key):
-    """The board row of the Session with the ticket, read in-process. None when no Session has it."""
+def less_command(key):
+    return ["less", "-R", "--mouse", "--wheel-lines=3", "--wordwrap", f"-Ps{key} %pb\\%$", str(path(key))]
+
+
+def board_rows(con, pol):
+    """{ticket: the board row of the first Session with it}. Empty when the board fails: the ticket still shows."""
+    rows = {}
     try:
-        return next((r for g in status.board(con, pol, {})["groups"] for r in g["rows"] if r["ticket"] == key), None)
-    except Exception:  # the board is extra: the ticket still shows
-        return None
+        for g in status.board(con, pol, {})["groups"]:
+            for r in g["rows"]:
+                rows.setdefault(r["ticket"], r)
+    except Exception:
+        pass
+    return rows
 
 
-def width():
-    return min(shutil.get_terminal_size((100, 24)).columns, 100)
+def why(e):
+    """A RuntimeError of jira_source.get holds no secret. Any other error shows its type only."""
+    return str(e) if isinstance(e, RuntimeError) else type(e).__name__
 
 
-def view(con, pol, key):
-    """factory.py ticket KEY. Not a terminal: print the text once. A terminal: show it in less, and read Jira again
-    every EVERY seconds. Returns the exit code."""
-    data, err = None, None
+def text(pol, key, rows):
+    return render(key, jira_source.get(pol, f"/issue/{key}", fields=FIELDS)["fields"], pol["jira"]["site"], rows.get(key))
 
-    def read():
-        nonlocal data, err
+
+def log(*a):
+    print(time.strftime("%Y-%m-%dT%H:%M:%S"), *a, flush=True)
+
+
+def refresh(con, pol, pairs):
+    """factory.py tickets PANE=KEY...: for each (pane, key), write the file of the ticket when its text changed, then
+    start less in the pane when it shows an idle shell, or reload less with R when the file changed."""
+    rows = board_rows(con, pol)
+    for pane, key in pairs:
+        f, changed = path(key), False
         try:
-            data = jira_source.get(pol, f"/issue/{key}", fields=FIELDS)["fields"], board_row(con, pol, key)
-            err = None
-        except Exception as e:  # a RuntimeError of jira_source.get holds no secret. Any other error shows its type only.
-            err = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+            t = text(pol, key, rows) + "\n"
+            if not f.exists() or f.read_text() != t:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(t)  # in place, never os.replace: R in less reads the old file of a new inode
+                changed = True
+        except Exception as e:  # a failed read keeps the old file
+            log("ticket", key, "read failed:", why(e))
+        try:
+            info = herdr.pane_process_info(pane)
+            fg = info["foreground_processes"]
+            if info["shell_pid"] and info["foreground_process_group_id"] == info["shell_pid"]:  # an idle shell
+                if f.exists():
+                    herdr.pane_run(pane, shlex.join(less_command(key)))
+            elif changed and len(fg) == 1 and fg[0]["name"] == "less" and fg[0]["argv"][-1] == str(f):
+                herdr.pane_send_keys(pane, "R")
+        except Exception as e:  # the pane is gone, or herdr failed
+            log("ticket", key, pane, "tab failed:", str(e)[:300])
 
-    def text():  # a failed read keeps the last good text
-        return render(key, data[0], pol["jira"]["site"], data[1], width()) if data else f"{key}: {err}"
 
-    read()
-    if not sys.stdout.isatty():
-        print(ANSI.sub("", text()))
-        return 0 if data else 1
-    resized = []
-    signal.signal(signal.SIGWINCH, lambda *a: resized.append(1))
-    fd, path = tempfile.mkstemp(prefix=f"ticket-{key}-", suffix=".txt")
-    os.close(fd)
-    proc, shown, started, due = None, None, 0.0, time.monotonic() + EVERY
+def show(con, pol, key):
+    """factory.py ticket KEY: the text once, with no ANSI code when not on a terminal. Returns the exit code."""
     try:
-        while True:
-            t = text()
-            if proc is None or resized or not same(t, shown):
-                resized.clear()
-                if proc:
-                    proc.terminate()  # less restores the terminal on SIGTERM
-                    proc.wait()
-                with open(path, "w") as out:
-                    out.write(t + "\n")
-                try:
-                    with open(path) as f:  # on stdin: with a file name, less shows the temp path in its last line
-                        proc = subprocess.Popen(LESS, stdin=f)
-                except OSError:  # no less
-                    print(ANSI.sub("", t))
-                    return 0
-                shown, started = t, time.monotonic()
-            code = None
-            while not resized and time.monotonic() < due:
-                try:
-                    code = proc.wait(timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-            if code is not None:  # less ended by itself
-                if fallback(code, time.monotonic() - started):
-                    print(ANSI.sub("", t))
-                    return 0
-                proc = None  # the operator quit with q: the tab always shows the ticket
-            if time.monotonic() >= due:
-                read()
-                due = time.monotonic() + EVERY
-    except KeyboardInterrupt:
-        return 0
-    finally:
-        if proc and proc.poll() is None:
-            proc.terminate()
-            proc.wait()
-        os.unlink(path)
+        t = text(pol, key, board_rows(con, pol))
+    except Exception as e:
+        print(f"{key}: {why(e)}")
+        return 1
+    print(t if sys.stdout.isatty() else ANSI.sub("", t))
+    return 0
