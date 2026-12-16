@@ -432,7 +432,8 @@ The rules apply in order. The first match wins. Each one gives a group, a status
 3. Agent status `working`: `AGENT`, `working`.
 4. A `pr` or `review` Link has no snapshot, or the ticket has none while `jira` is a Source: `CHECK`, `no data yet`.
 5. A reviewer. Its PR is not `OPEN`: `CAN CLOSE`. No review by the operator: `CHECK`, `review not posted`. A commit after that review: `AGENT`, `check again`. Else `WAITS FOR OTHERS`, `reviewed`.
-6. An open PR. Each open PR gets a status. The first rule that matches wins:
+6. The ticket status is in `[board] blocked_statuses`: `BLOCKED`, `blocked`, with `Jira: <status>` and the open PRs. The operator parked the ticket, so its PR raises no flag. Rules 1 to 3 still win.
+7. An open PR. Each open PR gets a status. The first rule that matches wins:
    - `reviewDecision` is `CHANGES_REQUESTED`, a check failed, or `mergeable` is `CONFLICTING`: `AGENT`, `fix needed`.
    - A draft: `draft`, with no group.
    - `APPROVED` with checks that still run: `WAITS FOR OTHERS`, `approved`. `APPROVED` with no check that runs: `YOU`, `ready to merge`.
@@ -440,11 +441,11 @@ The rules apply in order. The first match wins. Each one gives a group, a status
    - A base branch outside `[board] trunks` adds `on <base>`: the PR is a stack.
 
    The best PR status wins, in the order `fix needed`, `ready to merge`, `approved`, `in review`, `draft`, unless it is a draft. The detail names the other open PRs too.
-7. The ticket has a blocker that is not done: `BLOCKED`.
-8. Only drafts are open: `CHECK`, `draft`.
-9. The PRs are closed and the Jira status is not in `[cleanup] done_statuses`: `MERGED, NOT DONE`.
-10. The PRs are closed: `CAN CLOSE`. A ticket outside Jira also gets this.
-11. Else: `CHECK`, `no PR`.
+8. The ticket has a blocker that is not done: `BLOCKED`.
+9. Only drafts are open: `CHECK`, `draft`.
+10. The PRs are closed and the Jira status is not in `[cleanup] done_statuses`: `MERGED, NOT DONE`.
+11. The PRs are closed: `CAN CLOSE`. A ticket outside Jira also gets this.
+12. Else: `CHECK`, `no PR`.
 
 The groups show in this order: `YOU`, `AGENT`, `WAITS FOR OTHERS`, `BLOCKED`, `MERGED, NOT DONE`, `CAN CLOSE`, `CHECK`. In a group the oldest row comes first. `since` is the time of the last `status_log` row of the Session when that row holds the current status. Else it is the time of the rule: the need, the PR update, or the review.
 
@@ -458,7 +459,7 @@ The operator reads the factory on a phone in Ovis, a herdr web client. The Ovis 
 
 After the status log, each pass arranges the list in `daemon.layout`. It uses the snapshot and the board statuses of the pass. It reads nothing else from herdr. The child `factory.py tickets` reads the panes of the ticket tabs.
 
-The flag. It is always on. A workspace that is a linked worktree gets the label `⚑ <name>` when one of its `live` Sessions on the board is in group `YOU`. Else it gets `<name>`, so an old flag goes when the Session leaves the board. `<name>` is the current label without a leading `⚑ `. No other workspace changes.
+The flag. It is always on. A workspace that is a linked worktree gets the label `⚑ <name>` when one of its `live` Sessions on the board is in group `YOU`. Else it gets `<name>`, so an old flag goes when the Session leaves the board. `<name>` is the current label without a leading `⚑ `. No other workspace changes. A status in `[board] blocked_statuses` can also be a column. A ticket in that status gets no flag from its PR, because its group is `BLOCKED`.
 
 The columns. `[board] columns` lists ticket status names in column order. An empty list, the default, turns the columns off. For each project repo and each status, one column workspace exists on the main checkout. Two projects on one repo share the columns. Its label is `<repo folder> · <status> (<n>)`, for example `app · In Progress (3)`. `<n>` counts the ticket workspaces in the column. An empty column stays. The daemon never closes a workspace.
 
@@ -578,7 +579,7 @@ Each `[projects.<KEY>]` table can list `setup` and `teardown` shell commands. Bo
 
 `[skills]` holds the skill names for `worker`, `planner`, and `reviewer`, and an optional `extra` folder. `install.py skills` renders each core template in `skills/` into `<config>/skills/<name>/SKILL.md`. It fills in `{factory}` (the core path) and `{home}` (the config path), sets the name, and appends `<extra>/<role>.md`. For a harness with `skills = link` (Claude Code), it links every skill into `~/.claude/skills`. Pi gets the folder with `--skill`.
 
-`[board]` holds `bots`, the review logins that the board does not name as reviewers, and `trunks`, the base branches that are not a stack. It also holds `host` and `port` of the web board, default `127.0.0.1` and `8377`, and `hosts`, the `Host` headers that it accepts, default `127.0.0.1:<port>` and `localhost:<port>`. `columns` lists the ticket statuses that get a column in the herdr workspace list, default `[]`. `ticket_tab` turns on the ticket tab of each ticket workspace, default `false`. See "Board", "Workspace list", and "Web board".
+`[board]` holds `bots`, the review logins that the board does not name as reviewers, and `trunks`, the base branches that are not a stack. It also holds `host` and `port` of the web board, default `127.0.0.1` and `8377`, and `hosts`, the `Host` headers that it accepts, default `127.0.0.1:<port>` and `localhost:<port>`. `columns` lists the ticket statuses that get a column in the herdr workspace list, default `[]`. `ticket_tab` turns on the ticket tab of each ticket workspace, default `false`. `blocked_statuses` lists the ticket statuses that park a ticket: the board puts it in `BLOCKED`, and its PR raises no flag. The default `[]` turns it off. See "Board", "Workspace list", and "Web board".
 
 ## Layout
 

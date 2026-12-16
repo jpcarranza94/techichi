@@ -77,6 +77,8 @@ def classify(s, links, need, prs, tickets, pol):
     t = tickets.get(key)
     blockers = [b for b in (t or {}).get("blockers", []) if not b["done"]]
     opened = sorted((pr_status(p, pol) for p in mine if p["state"] == "OPEN"), key=lambda x: ORDER.index(x[1]))
+    if t and t["status"] in pol["board"]["blocked_statuses"]:  # the operator parked the ticket: the PR raises no flag
+        return "BLOCKED", "blocked", "  ".join([f"Jira: {t['status']}"] + [x[2] for x in opened]), None
     if opened and opened[0][0]:
         g, st, d, since = opened[0]
         return g, st, "  ".join([d] + [x[2] for x in opened[1:]]), since

@@ -88,6 +88,7 @@ Each time you need the operator, run `python3 {factory}/factory.py needs "<the n
 - The flag stays until the operator writes in this pane. A factory item does not clear it. If a factory item comes while you wait, handle it.
 - A timer prompt, a subagent report, and a task notification are not the operator's answer either. If you still wait for the operator after one of them, run `factory.py needs` again with the same text.
 - If the need goes away before the operator answers, run `python3 {factory}/factory.py needs --clear`.
+- If the operator tells you that the ticket waits for another person, move the ticket to the blocked status of the policy (`[board] blocked_statuses` in `{home}/policy.toml`), if one is set. Then run `python3 {factory}/factory.py needs --clear`. The board then shows the ticket as blocked, and its pull request raises no flag. When the wait ends, move the ticket back to its earlier status.
 - Do not use a question tool to wait for the operator.
 
 ## Escalate to coordinator

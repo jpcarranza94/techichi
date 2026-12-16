@@ -82,6 +82,18 @@ assert run([T], {}, bt)[:3] == ("BLOCKED", "blocked", "by APP-7 (In Progress)")
 assert run([T, P], {A + "1": pr(1, isDraft=True)}, bt)[:3] == ("BLOCKED", "blocked", "by APP-7 (In Progress)  #1 draft")
 assert run([T], {}, {"APP-1": ticket(blockers=[blocker("APP-8", done=True)])})[:2] == ("CHECK", "no PR")
 
+# A ticket in a [board] blocked_statuses status is parked: its PR raises no flag. A need or the agent still wins.
+park = {**pol, "board": {**pol["board"], "blocked_statuses": ["Blocked"]}}
+pk = lambda links, prs, need=None, p=park, **kw: status.classify(sess(**kw), links, need, prs, {"APP-1": ticket("Blocked")}, p)
+ready = {A + "1": pr(1, reviewDecision="APPROVED", latestReviews=[review("bob", "APPROVED")])}
+assert pk([T, P], ready) == ("BLOCKED", "blocked", "Jira: Blocked  #1 approved by bob, checks pass", None)
+assert pk([T, P], ready, need={"text": "merge it", "at": "2026-11-01T12:00:00Z"})[:2] == ("YOU", "needs you")
+assert pk([T, P], ready, agent="working")[:2] == ("AGENT", "working")
+assert pk([T, P], {A + "1": pr(1, reviewDecision="CHANGES_REQUESTED")})[:3] == (
+    "BLOCKED", "blocked", "Jira: Blocked  #1 changes requested")
+assert pk([T, P], ready, p=pol)[:2] == ("YOU", "ready to merge")  # the default [] changes nothing
+assert pk([T], {}) == ("BLOCKED", "blocked", "Jira: Blocked", None)
+
 # Merged PRs: the Jira status decides.
 merged = {A + "1": pr(1, state="MERGED", updatedAt="2026-11-02T10:00:00Z")}
 assert run([T, P], merged, ok) == ("MERGED, NOT DONE", "merged", "Jira: In Progress  #1", "2026-11-02T10:00:00Z")

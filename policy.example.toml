@@ -98,6 +98,10 @@ done_statuses = ["Done", "Won't Do"]
 # each project repo, for example "app · In Progress (3)". It moves each ticket workspace under the column of its
 # ticket status, so Ovis shows a kanban in its workspace list. The default [] turns it off.
 # columns = ["To Do", "In Progress", "In Review"]
+# Ticket status names that park a ticket while it waits for another person. The board puts the Session in BLOCKED,
+# so its PR raises no flag, also when the PR is ready to merge. A need of the agent still raises the flag.
+# The default [] turns it off. A status here can also be a column.
+# blocked_statuses = ["Blocked"]
 # true: the daemon opens one tab `ticket` in each ticket workspace. It shows the Jira ticket as text in less, and the
 # daemon refreshes it every 2 minutes. Each workspace gets one try, ever: a tab that you close stays closed.
 # The default is false.

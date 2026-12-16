@@ -551,6 +551,16 @@ assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "add-exp
 assert labels()["main"] == "app" and labels()["helper"] == herdr.HELPERS
 wss[5]["label"] = "⚑ spike"  # t3 has no Session: its old flag goes
 assert lay(P1) == [("workspace.rename", {"workspace_id": "t3", "label": "spike"})], calls
+# A PR ready to merge flags t1. A ticket status in [board] blocked_statuses parks it: group BLOCKED, no flag.
+PR1 = "https://github.com/acme/app/pull/1"
+registry.link(lc, "pr", PR1, "s1", "spawner")
+registry.set_ref(lc, "pr", PR1, {"number": 1, "state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED",
+                                 "reviewRequests": [], "latestReviews": [], "failedCheck": None, "pendingChecks": False,
+                                 "mergeable": "MERGEABLE", "baseRefName": "main", "updatedAt": "2026-11-01T10:00:00Z"})
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "⚑ add-export"})], calls
+assert lay({**P1, "board": {**P1["board"], "blocked_statuses": ["In Progress"]}}) == [
+    ("workspace.rename", {"workspace_id": "t1", "label": "add-export"})], calls
+lc.execute("DELETE FROM links WHERE ref = ?", (PR1,))
 # The columns: two created for each repo, each marked with worktree open, one move_block for the one repo out of order.
 # t2 (To Do) goes before them.
 lay(P2)
