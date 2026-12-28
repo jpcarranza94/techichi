@@ -124,6 +124,27 @@ need("s3")
 typed = {"type": "user", "promptSource": "typed", "message": {"role": "user", "content": "approved, Alice"}}
 assert ask("approved, Alice", transcript(typed)) < 1 and q("SELECT * FROM needs") == [] and calls() == [clear] * 4
 
+# A park: a "[factory]" item ends it and keeps the flag. An operator prompt ends it. A timer prompt and other events do not.
+def park():
+    sqlite3.connect(DB, isolation_level=None).execute("INSERT INTO parked VALUES ('s3', '2026-11-01T10:00:00Z')")
+
+
+parked = lambda: len(q("SELECT * FROM parked"))
+park()
+fire("session_start.py", {"session_id": "s3", "cwd": d, "source": "resume", "hook_event_name": "SessionStart"})
+fire("pr_link.py", {"session_id": "s3", "hook_event_name": "PostToolUse", "tool_input": {"command": "ls"}, "tool_response": {}})
+for name in ("SessionStart", "PostToolUse"):
+    fire("attention.py", {"session_id": "s3", "hook_event_name": name, "prompt": "[factory] x"})
+ask("Check APP-1", transcript(timer))
+assert parked() == 1
+need("s3")
+ask("[factory] 1 item for APP-1.", None)
+assert parked() == 0 and q("SELECT text FROM needs") == [("approve the plan",)] and calls() == [clear] * 4
+sqlite3.connect(DB, isolation_level=None).execute("DELETE FROM needs")
+park()  # with no flag, so only the parked row makes the hook read the transcript
+ask("approved, Alice", transcript(typed))
+assert parked() == 0 and calls() == [clear] * 4
+
 # Bad input never fails the hook.
 fire("pr_link.py", "not json")
 print("ok")

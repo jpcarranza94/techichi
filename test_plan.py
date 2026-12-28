@@ -88,6 +88,13 @@ text = out.getvalue()
 assert "Spawned workers: 1 active of 10." in text and "APP-9" in text and "capacity" in text and "APP-8" not in text.split("Plan rows")[0]
 assert "WEB-7" in text and "hold" in text and "not in this sprint" in text
 
+# A parked Session holds no slot, and the first line names it.
+con.execute("INSERT INTO parked (session_id, at) VALUES ('w1', '2026-11-01T10:00:00Z')")
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    plan.show(con, {"spawn": {"max_active": 10}})
+assert out.getvalue().startswith("Spawned workers: 0 active of 10, 1 parked.\n"), out.getvalue()
+
 # claim-role: a stub herdr returns the session of the pane.
 stub = d / "herdr"
 stub.write_text('#!/bin/sh\necho \'{"result":{"agent":{"agent_session":{"value":"plan-sid"}}}}\'\n')

@@ -24,6 +24,7 @@ The factory starts this session itself, or sends it a prompt that lists the tick
 - Never write to the ticket system or Slack. Read only.
 - Write the plan only with `plan.py`. Never edit `registry.db` by hand.
 - To see the whole factory, run `python3 {factory}/factory.py status`. It reads only.
+- When no slot is free and admitted work waits, show the operator the idle spawned sessions that only wait, for example for a human reviewer. Ask which ones to park. After the answer, run `python3 {factory}/factory.py park <target>` for each one. The target is the agent name or the pane id. A parked session holds no slot until its next `[factory]` item or operator prompt. Never park a session without the operator's answer.
 - When the operator approves it, link a session that the operator started by hand to its ticket, PR, or Slack thread: `python3 {factory}/factory.py claim REF --session PANE`. Never run `factory.py cleanup`.
 
 ## Procedure

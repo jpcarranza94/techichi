@@ -155,6 +155,36 @@ f.main(["tickets", "w1:p2=APP-1", "w2:p2=WEB-3"])
 assert got_pairs == [("w1:p2", "APP-1"), ("w2:p2", "WEB-3")], got_pairs
 ticket_view.refresh = real_refresh
 
+# --- park: an idle spawned Session holds no slot. --clear takes the slot back. An ended Session does not count. ---
+def park_fails(target, why):
+    try:
+        f.park(con, pol, target)
+        raise AssertionError(f"parked {target}")
+    except ValueError as e:
+        assert why in str(e), e
+
+
+slots = lambda: (registry.slots_used(con), len(registry.slot_sessions(con, parked=True)))
+status_text = lambda: f.status(con, {**pol, "spawn": {"max_active": 10}}, names={SID: "web-690-hand"})
+park_fails("web-690-hand", "web-690-hand holds no slot")  # its ticket Link is a claim
+registry.link(con, "ticket", "WEB-3", SID, "spawner")
+registry.link(con, "ticket", "WEB-4", SID2, "spawner")
+park_fails("other", "other is working")
+assert slots() == (2, 0) and "parked" not in status_text()
+assert f.park(con, pol, "web-690-hand").startswith("Parked web-690-hand") and slots() == (1, 1)
+con.execute("UPDATE parked SET at = '2026-11-01T10:00:00Z'")
+f.park(con, pol, "w4:p5")  # again keeps the old time
+assert con.execute("SELECT at FROM parked").fetchone()[0] == "2026-11-01T10:00:00Z"
+text = status_text()
+assert "Slots: 1 of 10 in use, 1 parked\n" in text
+assert [x.split()[2] for x in text.splitlines() if x.endswith(" parked") and "held" in x] == ["web-690-hand"], text
+con.execute("UPDATE sessions SET state = 'ended' WHERE session_id = ?", (SID,))
+assert slots() == (1, 0)
+con.execute("UPDATE sessions SET state = 'live' WHERE session_id = ?", (SID,))
+f.park(con, pol, "web-690-hand", clear=True)
+assert slots() == (2, 0)
+con.execute("DELETE FROM links WHERE ref IN ('WEB-3', 'WEB-4')")
+
 # --- jira_done: the status name decides, not the category. "Ready for Deploy" is in category done. ---
 import jira_source
 real_get = jira_source.get

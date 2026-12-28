@@ -154,7 +154,7 @@ assert rows["w2"][0] == "BLOCKED" and rows["w2"][1]["since"] is None and rows["w
 assert rows["r1"][0] == "AGENT" and rows["r1"][1]["title"] == "Fix login"
 assert b["outside"] == ["p4"] and b["planner"] == {"session_id": "pl", "pane_id": "p5", "agent_status": "idle"}
 assert b["waiting"] == [{"ticket": "APP-5", "title": "Report", "reason": "needs-plan", "note": "after the export"}]
-assert b["unrouted"] == {"slack": 1} and b["slots"] == {"used": 4, "max": pol["spawn"]["max_active"]}
+assert b["unrouted"] == {"slack": 1} and b["slots"] == {"used": 4, "max": pol["spawn"]["max_active"], "parked": 0}
 src = {s["name"]: s["updated_at"] for s in b["sources"]}
 assert list(src) == ["github", "jira", "slack"] and src["jira"] and src["github"] is None
 # Outside the Slack work hours the Slack poll is paused, not stale. The other Sources never pause.

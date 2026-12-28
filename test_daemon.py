@@ -425,6 +425,20 @@ daemon.review_action = lambda url: 1 / 0
 started.clear()
 run(never, prompt=never)
 assert status("rv3")[0] == "unrouted" and status("rv3")[2].startswith("spawn failed") and not started
+# One free slot, a planned ticket and a younger review, both ready: the review starts first. The ticket waits.
+event("rt1", "ticket", "WEB-20", admitted=True)
+plan.order(con, ["WEB-20"])
+event("rv4", "review", "https://github.com/acme/app/pull/8", what="review requested", admitted=True, project="APP")
+con.execute("UPDATE events SET created_at = '2026-01-01T00:00:00Z' WHERE id = 'rt1'")
+pol["spawn"]["max_active"] = registry.slots_used(con) + 1
+assert daemon.route(con, ev("rt1"), pol)[0] == daemon.route(con, ev("rv4"), pol)[0] == "spawn"
+daemon.review_action = lambda url: (session("rv8", role="reviewer", state="registered"),
+                                    registry.link(con, "review", url, "rv8", "spawner"), "rv8")[2]
+run(never, prompt=never, start_planner=never)
+assert status("rv4") == ("delivered", "rv8", "first-prompt") and status("rt1")[0] == "queued"
+run(never, prompt=never, start_planner=never)
+assert status("rt1") == ("queued", None, "capacity")
+con.execute("UPDATE events SET status = 'dropped' WHERE id = 'rt1'")
 daemon.review_action = never
 # After a herdr restart, apply_tokens puts the operator flag back on a live pane, not on an ended one.
 flags = []

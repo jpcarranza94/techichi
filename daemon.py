@@ -64,7 +64,7 @@ def existing_work(e):
 
 def process(con, pol, prompt=None, spawn=None, start_planner=None):
     """One Router pass over every pending Event. Batches all deliveries for one Session into one prompt.
-    Spawns at most one ticket or review per pass, gap_seconds after the last spawn."""
+    Spawns at most one ticket or review per pass, a review first, gap_seconds after the last spawn."""
     # Resolved at call time, so a test can replace the module Actions once.
     prompt, spawn, start_planner = prompt or prompt_action, spawn or spawn_action, start_planner or planner_action
     derive_links(con, pol)
@@ -90,7 +90,8 @@ def process(con, pol, prompt=None, spawn=None, start_planner=None):
                         (status, sid, reason, ev["id"]))
     if ready and registry.due(con, "spawn:last", timedelta(seconds=pol["spawn"]["gap_seconds"])):
         # Simultaneous Claude starts can race on Claude's own config files. One start per pass, then the gap.
-        ev = ready[0]
+        # A review goes first: it blocks another person, a ticket does not.
+        ev = next((e for e in ready if e["kind"] == "review"), ready[0])
         registry.set_cursor(con, "spawn:last", registry.now())
         try:
             sid = (review_action(ev["ref"]) if ev["kind"] == "review"  # a module Action, so a test can replace it

@@ -18,7 +18,8 @@ def by():
 
 def show(con, pol):
     cap = pol["spawn"]["max_active"]
-    print(f"Spawned workers: {registry.slots_used(con)} active of {cap}.")
+    parked = len(registry.slot_sessions(con, parked=True))
+    print(f"Spawned workers: {registry.slots_used(con)} active of {cap}{f', {parked} parked' if parked else ''}.")
     waiting = con.execute("SELECT e.ref, e.reason, e.created_at, e.payload, p.position, p.hold FROM events e "
                           "LEFT JOIN plan p ON p.ticket = e.ref WHERE e.kind = 'ticket' AND e.status = 'queued' "
                           "AND json_extract(e.payload, '$.admitted') ORDER BY p.position IS NULL, p.position, e.created_at"

@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS needs (
   at         TEXT NOT NULL
 );
 
+-- An idle spawned Session that only waits, so it holds no slot. factory.py park writes it. The attention hook deletes it.
+CREATE TABLE IF NOT EXISTS parked (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
+  at         TEXT NOT NULL
+);
+
 -- The last state of a Ref that a Source read: a compact JSON snapshot. The board reads it. Sources write it.
 CREATE TABLE IF NOT EXISTS refs (
   kind       TEXT NOT NULL,                            -- pr | ticket

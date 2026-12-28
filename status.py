@@ -169,7 +169,8 @@ def board(con, pol, names):
     cur = {r["source"]: r["updated_at"] for r in con.execute("SELECT source, updated_at FROM cursors")}
     return {
         "at": registry.now(),
-        "slots": {"used": registry.slots_used(con), "max": pol["spawn"]["max_active"]},
+        "slots": {"used": registry.slots_used(con), "max": pol["spawn"]["max_active"],
+                  "parked": len(registry.slot_sessions(con, parked=True))},
         # paused: the Slack poll runs only in [slack] work_hours and work_days, so an old cursor is no alarm then.
         "sources": [{"name": n, "updated_at": cur.get(cursor_of.get(n, f"source:{n}")),
                      "paused": n == "slack" and "slack" in pol and not slack_source.work_time(pol)}

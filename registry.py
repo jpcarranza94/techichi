@@ -132,12 +132,17 @@ def set_ref(con, kind, ref, state):
                 (kind, ref, json.dumps(state), now()))
 
 
+def slot_sessions(con, parked=False):
+    """The ids of the spawned workers and reviewers that hold a slot: a spawner ticket or review Link, a Session that is
+    registered or live, and no parked row. parked=True: the ones that hold no slot only because of that row."""
+    return {r[0] for r in con.execute(
+        "SELECT s.session_id FROM sessions s JOIN links l USING (session_id) "
+        "WHERE l.kind IN ('ticket','review') AND l.created_by = 'spawner' AND s.state IN ('registered','live') "
+        f"AND s.session_id {'' if parked else 'NOT '}IN (SELECT session_id FROM parked)")}
+
+
 def slots_used(con):
-    """Spawned workers and reviewers that hold a slot: a spawner ticket or review Link, and a Session that is
-    registered or live."""
-    return con.execute("SELECT count(DISTINCT s.session_id) FROM sessions s JOIN links l USING (session_id) "
-                       "WHERE l.kind IN ('ticket','review') AND l.created_by = 'spawner' "
-                       "AND s.state IN ('registered','live')").fetchone()[0]
+    return len(slot_sessions(con))
 
 
 def hook(fn):

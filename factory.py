@@ -3,6 +3,7 @@
 
   factory.py claim REF [--session PANE|NAME|UUID]   link a Session to a ticket, a PR, or a Slack thread
   factory.py needs TEXT [--session ...]             flag a Session for the operator. --clear removes the flag.
+  factory.py park [PANE|NAME|UUID]                  free the slot of an idle Session. --clear takes it back.
   factory.py status                                 the whole factory, read only
   factory.py board [--json] [--chain]               one status for each Session, read only. No AI.
   factory.py cleanup KEY                            end the worker Session of a ticket and remove its checkout
@@ -108,6 +109,23 @@ def needs(con, pol, text, target=None, clear=False):
     return f"Flagged {who} for the operator: {text}"
 
 
+# --- park ----------------------------------------------------------------------------------------------------
+
+def park(con, pol, target=None, clear=False):
+    """Free the slot of an idle spawned Session, or end its park. Returns the line to print."""
+    a, sid = session_of(con, pol, target)
+    who = a.get("name") or a.get("pane_id")
+    if clear:
+        con.execute("DELETE FROM parked WHERE session_id = ?", (sid,))
+        return f"Ended the park of {who}"
+    if a.get("agent_status") not in ("idle", "done"):
+        raise ValueError(f"{who} is {a.get('agent_status')}: only an idle or done Session can be parked")
+    if sid not in registry.slot_sessions(con) | registry.slot_sessions(con, parked=True):
+        raise ValueError(f"{who} holds no slot")
+    con.execute(f"INSERT OR IGNORE INTO parked (session_id, at) VALUES (?, {NOW})", (sid,))  # again keeps the old time
+    return f"Parked {who}: it holds no slot until the next [factory] item or operator prompt"
+
+
 # --- status --------------------------------------------------------------------------------------------------
 
 def status(con, pol, names=None):
@@ -115,6 +133,7 @@ def status(con, pol, names=None):
     if names is None:
         names = agent_names()
     rows = con.execute("SELECT * FROM sessions WHERE state != 'ended' ORDER BY role, created_at").fetchall()
+    parked = registry.slot_sessions(con, parked=True)
     out.append(f"Sessions: {len(rows)} not ended")
     for s in rows:
         links = con.execute("SELECT kind, ref FROM links WHERE session_id = ? ORDER BY kind, ref", (s["session_id"],)).fetchall()
@@ -123,12 +142,14 @@ def status(con, pol, names=None):
         held = con.execute("SELECT count(*) FROM events WHERE status = 'held' AND session_id = ?", (s["session_id"],)).fetchone()[0]
         who = names.get(s["session_id"]) or s["pane_id"] or "-"
         out.append(f"  {s['session_id'][:8]} {s['role']:<11} {who:<20} {s['state']:<10} {s['agent_status'] or '-':<8} "
-                   f"ticket {tickets:<10} PR {prs:<10} held {held}")
+                   f"ticket {tickets:<10} PR {prs:<10} held {held}"
+                   + (" parked" if s["session_id"] in parked else ""))
     need = con.execute("SELECT s.session_id, s.pane_id, n.text, n.at FROM needs n JOIN sessions s USING (session_id) "
                        "WHERE s.state != 'ended' ORDER BY n.at").fetchall()
     out.append(f"Needs you: {len(need)}")
     out += [f"  {names.get(n['session_id']) or n['pane_id'] or '-'} {n['text']} since {n['at']}" for n in need]
-    out.append(f"Slots: {registry.slots_used(con)} of {pol['spawn']['max_active']} in use")
+    out.append(f"Slots: {registry.slots_used(con)} of {pol['spawn']['max_active']} in use"
+               + (f", {len(parked)} parked" if parked else ""))
     wait = con.execute("SELECT ref, reason FROM events WHERE kind = 'ticket' AND status = 'queued' "
                        "AND json_extract(payload, '$.admitted') ORDER BY created_at").fetchall()
     out.append(f"Waiting admitted tickets: {len(wait)}")
@@ -458,6 +479,9 @@ def main(argv=None):
     n.add_argument("text", nargs="?", default="")
     n.add_argument("--clear", action="store_true", help="remove the flag")
     n.add_argument("--session", help="pane id, agent name, or Claude session UUID. Default: this pane.")
+    p = sub.add_parser("park")
+    p.add_argument("target", nargs="?", help="pane id, agent name, or Claude session UUID. Default: this pane.")
+    p.add_argument("--clear", action="store_true", help="end the park")
     sub.add_parser("status")
     b = sub.add_parser("board")
     b.add_argument("--json", action="store_true", help="print the board as JSON")
@@ -475,6 +499,8 @@ def main(argv=None):
             print(f"Linked {kind} {ref} to Session {sid} ({who}).")
         elif a.cmd == "needs":
             print(needs(con, pol, a.text, a.session, a.clear))
+        elif a.cmd == "park":
+            print(park(con, pol, a.target, a.clear))
         elif a.cmd == "status":
             print(status(con, pol))
         elif a.cmd == "board":

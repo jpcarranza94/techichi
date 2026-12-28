@@ -9,7 +9,7 @@ Each module owns one concept. Put new code in the module that owns its concept.
 | Module | Owns |
 |---|---|
 | `config.py` | Paths (`TECHICHI_HOME`), the binary lookup, and `policy()`: every default, and the required keys checked at load |
-| `registry.py` | The SQLite registry: `connect()`, Sessions, Links, the Ref snapshots (`set_ref`), `slots_used()`, the cursors and the clock (`due`, `wait`), and the Recorder runner `hook()` |
+| `registry.py` | The SQLite registry: `connect()`, Sessions, Links, the Ref snapshots (`set_ref`), the slots (`slot_sessions()`, `slots_used()`), the cursors and the clock (`due`, `wait`), and the Recorder runner `hook()` |
 | `herdr.py` | Every call to herdr: the socket (`call`) and the CLI (`run`) behind verbs such as `prompt`, `snapshot`, `agents`, `start_agent`, `worktree_create` |
 | `harness.py` | The harness adapters (`HARNESSES`): the herdr kind, start args, session flag and mapping, skills mode, hooks, scratch folder, and the prompts that the harness sends itself (`typed`) |
 | `command_source.py` | The command Source: runs a program that prints Events and checks each line |
@@ -20,7 +20,7 @@ Each module owns one concept. Put new code in the module that owns its concept.
 | `daemon.py` | One pass (`process`), the Source polls (the Slack poll too), the planner lifecycle, the herdr sync, the status log, and the event loop |
 | `spawn.py` | The spawner for workers, reviewers, and helper Sessions |
 | `github_source.py`, `jira_source.py`, `slack_source.py` | The Sources. Each one reads a system and inserts Events. GitHub and Jira also store the Ref snapshots |
-| `factory.py`, `plan.py` | The commands: `claim`, `needs`, `status`, `board`, `cleanup`, `ticket`, the daemon tool `tickets`, and the plan table |
+| `factory.py`, `plan.py` | The commands: `claim`, `needs`, `park`, `status`, `board`, `cleanup`, `ticket`, the daemon tool `tickets`, and the plan table |
 | `ticket_view.py` | The ticket tab: `render()` of one Jira ticket from ADF to text, and `refresh()` of `factory.py tickets`: the ticket files and `less` in the tabs |
 | `planner_chat.py` | The planner chat: `send` to the planner pane, and `messages` and `state` read back from its transcript |
 | `hooks/*.py` | The five Recorders and the attention hook |
