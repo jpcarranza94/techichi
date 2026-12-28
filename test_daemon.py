@@ -574,7 +574,14 @@ registry.set_ref(lc, "pr", PR1, {"number": 1, "state": "OPEN", "isDraft": False,
 assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "⚑ add-export"})], calls
 assert lay({**P1, "board": {**P1["board"], "blocked_statuses": ["In Progress"]}}) == [
     ("workspace.rename", {"workspace_id": "t1", "label": "add-export"})], calls
+# The park mark: on the workspace of a parked Session. The flag wins. The end of the park removes the mark.
+lc.execute("INSERT INTO parked (session_id, at) VALUES ('s1', '2026-11-01T10:00:00Z')")
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "⚑ add-export"})], calls  # ready to merge: YOU
 lc.execute("DELETE FROM links WHERE ref = ?", (PR1,))
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "⏸ add-export"})], calls
+assert lay(P1) == []
+lc.execute("DELETE FROM parked")
+assert lay(P1) == [("workspace.rename", {"workspace_id": "t1", "label": "add-export"})], calls
 # The columns: two created for each repo, each marked with worktree open, one move_block for the one repo out of order.
 # t2 (To Do) goes before them.
 lay(P2)

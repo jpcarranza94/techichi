@@ -258,7 +258,7 @@ def apply_tokens(con):
             log("flag failed", r["pane_id"], e)
 
 
-FLAG, SEP = "⚑ ", " · "
+FLAG, PARK, SEP = "⚑ ", "⏸ ", " · "
 
 
 def linked(w):
@@ -266,17 +266,21 @@ def linked(w):
 
 
 def layout(con, pol, snap, d, st):
-    """The herdr workspace list that Ovis shows: a flag on a ticket workspace whose Session needs the operator, and
-    one column workspace for each status in [board] columns. See DESIGN.md section "Workspace list"."""
+    """The herdr workspace list that Ovis shows: a flag on a ticket workspace whose Session needs the operator, a
+    park mark on one whose Session is parked, and one column workspace for each status in [board] columns.
+    See DESIGN.md section "Workspace list"."""
     wss = snap.get("workspaces") or []
     live = {}  # workspace id: its live Sessions on the board
     for s in d["sessions"]:
         if s["state"] == "live" and s["session_id"] in st and s["workspace_id"]:
             live.setdefault(s["workspace_id"], []).append(s)
+    parked = registry.slot_sessions(con, parked=True)
     for w in wss:
-        if linked(w):  # with no live Session on the board, an old flag goes too
-            name = w["label"].removeprefix(FLAG)
-            want = FLAG + name if any(st[s["session_id"]][0] == "YOU" for s in live.get(w["workspace_id"], [])) else name
+        if linked(w):  # with no live Session on the board, an old mark goes too
+            name, ss = w["label"].removeprefix(FLAG).removeprefix(PARK), live.get(w["workspace_id"], [])
+            # The flag wins: the operator's answer ends the park.
+            want = (FLAG if any(st[s["session_id"]][0] == "YOU" for s in ss)
+                    else PARK if any(s["session_id"] in parked for s in ss) else "") + name
             if want != w["label"]:
                 try:
                     herdr.workspace_rename(w["workspace_id"], want)
